@@ -34,6 +34,7 @@ export interface Write {
 
 export type OnOff = 'toggle' | 'on' | 'off'
 
+const STRIP_PATH = /^\$\._oem_ui_process_engine\.music\.mixer\.strips\[\?\(@\.id==\d+\)\]\[0\]$/
 const SEND_PATH =
 	/^\$\._oem_ui_process_engine\.music\.mixer\.strips\[\?\(@\.id==\d+\)\]\[0\]\.sends\[\?\(@\.id==\d+\)\]\[0\]$/
 const BUS_PATH = /^\$\._oem_ui_process_engine\.music\.mixer\.busses\[\?\(@\.id==\d+\)\]\[0\]$/
@@ -55,6 +56,17 @@ const isLevel = isIntIn(GAIN_MIN, GAIN_MAX)
 // Every path and field a write may carry, checked again just before it is
 // sent: one field, of the right type and range.
 const ALLOWED: { path: RegExp; fields: Record<string, FieldCheck> }[] = [
+	{
+		// Only C > M and M > C, written to a cue bus's first return strip: for
+		// C > M the bus's id, or -1 for off
+		path: STRIP_PATH,
+		fields: { cue_to_monitoring: isIntIn(-1, 255), monitoring_to_cue: isBool },
+	},
+	{
+		// Only identify (the unit's blink): never its name or other identity settings
+		path: /^\$\.identity$/,
+		fields: { identify: isBool },
+	},
 	{
 		path: SEND_PATH,
 		fields: {
@@ -119,6 +131,10 @@ export function isAllowedWrite(data: { path: string; value: JsonObject }): boole
 function id(value: number, what: string): number {
 	if (!Number.isInteger(value) || value < 0) throw new WriteRefused(`${what} ${String(value)} isn't an id`)
 	return value
+}
+
+function stripPath(strip: number): string {
+	return `${MIXER_PATH}.strips[?(@.id==${strip})][0]`
 }
 
 function sendPath(strip: number, bus: number): string {
@@ -415,6 +431,113 @@ export function talkToAll(model: AnubisModel, set: OnOff): Write[] {
 	if (targets.length === 0) throw new WriteRefused('No cue bus has a TALK button')
 	const on = set === 'toggle' ? !cues.some((b) => b.talking) : set === 'on'
 	return targets.map((b) => talkToCue(model, b.id, on ? 'on' : 'off'))
+}
+
+/**
+ * C > M: listen to a cue bus on the monitors, as its C > M button (on the
+ * cue bus's page, or on its return strip) sends it. Only on cue buses with
+ * their own mix, and not while the settings page has cue monitoring turned
+ * off. One cue bus at a time, held in MIXER's `cue_to_monitoring`; the web
+ * UI writes it to the cue bus's first return strip (id 2 × the bus id), the
+ * bus's id for on and -1 for off. Returns null when the bus is already in
+ * that state (off when another cue bus is on the monitors).
+ */
+export function cueToMonitors(model: AnubisModel, busId: number, set: OnOff): Write | null {
+	const bus = existingBus(model, busId)
+	if (!bus.hasCueToMonitors) {
+		throw new WriteRefused(`${bus.name} has no C > M button (only cue buses with their own mix)`)
+	}
+	checkCueMonitoring(model)
+	const stripId = model.cueReturnStrip(busId)
+	if (stripId === undefined) throw new WriteRefused(`${bus.name}'s return strip isn't in the mixer`)
+	const current = model.cueOnMonitors
+	if (current === null) throw new WriteRefused("The cue on the monitors isn't in MIXER's state")
+	const on = set === 'toggle' ? current !== busId : set === 'on'
+	if (on === (current === busId)) return null
+	const target = on ? busId : -1
+	return {
+		description: `${bus.name} ${on ? 'on' : 'off'} the monitors (C > M)`,
+		control: 'cue to monitors',
+		path: stripPath(stripId),
+		value: { cue_to_monitoring: target },
+		confirmed: (m) => m.cueOnMonitors === target,
+	}
+}
+
+/** A cue bus that has M > C, with its first return strip; refused as the web UI refuses it */
+function monitorsToCueBus(model: AnubisModel, busId: number): { bus: Bus; stripId: number } {
+	const bus = existingBus(model, busId)
+	if (!bus.hasCueToMonitors)
+		throw new WriteRefused(`${bus.name} has no M > C button (only cue buses with their own mix)`)
+	checkCueMonitoring(model)
+	const stripId = model.cueReturnStrip(busId)
+	if (stripId === undefined) throw new WriteRefused(`${bus.name}'s return strip isn't in the mixer`)
+	return { bus, stripId }
+}
+
+function checkCueMonitoring(model: AnubisModel): void {
+	const disabled = model.cueMonitoringDisabled
+	if (disabled === null) throw new WriteRefused("Cue monitoring isn't in the mixer settings")
+	if (disabled) throw new WriteRefused('Cue monitoring is turned off in the mixer settings')
+}
+
+function monitorsToCueWrite(bus: Bus, stripId: number, on: boolean): Write {
+	return {
+		description: `M > C ${on ? 'on' : 'off'} for ${bus.name}`,
+		control: `bus ${bus.id} monitors to cue`,
+		path: stripPath(stripId),
+		value: { monitoring_to_cue: on },
+		confirmed: (m) => m.bus(bus.id)?.monitorsToCue === on,
+	}
+}
+
+/**
+ * M > C: send the monitor mix to a cue bus, as the M > C button on its
+ * return strip sends it: to the cue bus's first return strip (id 2 × the
+ * bus id), which also takes that cue bus off the monitors if C > M had put
+ * it there. Only on cue buses with their own mix, and not while the
+ * settings page has cue monitoring turned off. Returns null when the bus is
+ * already in that state.
+ */
+export function monitorsToCue(model: AnubisModel, busId: number, set: OnOff): Write | null {
+	const { bus, stripId } = monitorsToCueBus(model, busId)
+	const on = set === 'toggle' ? !bus.monitorsToCue : set === 'on'
+	if (on === bus.monitorsToCue) return null
+	return monitorsToCueWrite(bus, stripId, on)
+}
+
+/**
+ * M > C ALL, as the web UI sends it: one write to every cue bus with its
+ * own mix, all on, or (when any cue bus has M > C on) all off ("M > C
+ * CLEAR"). On and off set them all whatever the current state. A cue bus
+ * whose return strip isn't in the mixer is left out.
+ */
+export function monitorsToCueAll(model: AnubisModel, set: OnOff): Write[] {
+	checkCueMonitoring(model)
+	const cues = model.busses().filter((b) => b.type === 2)
+	const targets = cues.flatMap((b) => {
+		const stripId = b.hasCueToMonitors ? model.cueReturnStrip(b.id) : undefined
+		return stripId === undefined ? [] : [{ bus: b, stripId }]
+	})
+	if (targets.length === 0) throw new WriteRefused('No cue bus has an M > C button')
+	const on = set === 'toggle' ? !cues.some((b) => b.monitorsToCue) : set === 'on'
+	return targets.map(({ bus, stripId }) => monitorsToCueWrite(bus, stripId, on))
+}
+
+/**
+ * Identify: makes the Anubis show itself (as the Advanced UI's "Identify
+ * me" toggle does), or stops it. Returns null when it's already in that state.
+ */
+export function identify(model: AnubisModel, set: OnOff): Write | null {
+	const on = set === 'toggle' ? !model.identify : set === 'on'
+	if (on === model.identify) return null
+	return {
+		description: `Identify ${on ? 'on' : 'off'}`,
+		control: 'identify',
+		path: '$.identity',
+		value: { identify: on },
+		confirmed: (m) => m.identify === on,
+	}
 }
 
 /**

@@ -5,10 +5,11 @@
 
 import type { CompanionPresetDefinitions, CompanionPresetSection } from '@companion-module/base'
 import type { CompanionButtonStyleProps } from '@companion-module/base'
-import { BLACK, BLUE, busChoices, GREEN, ORANGE, RED, stripChoices, WHITE, YELLOW } from './feedbacks.js'
+import { BLACK, BLUE, busChoices, GREEN, GREY, ORANGE, RED, stripChoices, WHITE, YELLOW } from './feedbacks.js'
 import type ModuleInstance from './main.js'
 import type { ModuleSchema } from './main.js'
 import { DEFAULT_HOLD_MS } from './talkback.js'
+import { SELECTED_INPUT } from './selection.js'
 
 const MIXER_BUS = 0
 
@@ -30,20 +31,29 @@ export function UpdatePresets(self: ModuleInstance): void {
 		const strip = model.strip(id)
 		if (!strip) continue
 		const target = { strip: id, bus: MIXER_BUS }
+		// Greyed out while the input is disconnected, as the web UI does (the Anubis refuses mute and solo then)
+		const disconnected = {
+			feedbackId: 'strip_disconnected',
+			options: { strip: id },
+			style: { bgcolor: GREY, color: WHITE },
+		} as const
 		if (strip.hasMuteSolo) {
 			presets[`strip_mute_${id}`] = {
 				type: 'simple',
 				name: `${label}: mute`,
 				style: style(`${label}\nMUTE`),
 				steps: [{ down: [{ actionId: 'strip_mute', options: { ...target, set: 'toggle' } }], up: [] }],
-				feedbacks: [{ feedbackId: 'strip_mute', options: target, style: { bgcolor: RED, color: WHITE } }],
+				feedbacks: [{ feedbackId: 'strip_mute', options: target, style: { bgcolor: RED, color: WHITE } }, disconnected],
 			}
 			presets[`strip_solo_${id}`] = {
 				type: 'simple',
 				name: `${label}: solo`,
 				style: style(`${label}\nSOLO`),
 				steps: [{ down: [{ actionId: 'strip_solo', options: { ...target, set: 'toggle' } }], up: [] }],
-				feedbacks: [{ feedbackId: 'strip_solo', options: target, style: { bgcolor: YELLOW, color: BLACK } }],
+				feedbacks: [
+					{ feedbackId: 'strip_solo', options: target, style: { bgcolor: YELLOW, color: BLACK } },
+					disconnected,
+				],
 			}
 			strips.push(`strip_mute_${id}`, `strip_solo_${id}`)
 		}
@@ -64,6 +74,78 @@ export function UpdatePresets(self: ModuleInstance): void {
 		}
 	}
 	sections.push({ id: 'strips', name: 'Strips (MIXER)', definitions: strips })
+
+	// Selected input: ▲ / ▼ step through the connected inputs in the
+	// Anubis's order; the name key and the mute, solo and fader keys follow
+	if (model.shownInputs().length > 0) {
+		const selected = { strip: SELECTED_INPUT, bus: MIXER_BUS }
+		const select: string[] = []
+		const add = (key: string, preset: (typeof presets)[string]) => {
+			presets[key] = preset
+			select.push(key)
+		}
+		add('input_previous', {
+			type: 'simple',
+			name: 'Selected input: previous',
+			style: style('▲'),
+			steps: [{ down: [{ actionId: 'input_select', options: { step: 'previous' } }], up: [] }],
+			feedbacks: [],
+		})
+		add('input_selected', {
+			type: 'simple',
+			name: 'Selected input: name and level (MIXER)',
+			style: style(`${v('selected_input_name')}\n${v('selected_input_gain')}`),
+			steps: [{ down: [], up: [] }],
+			feedbacks: [
+				{
+					feedbackId: 'strip_disconnected',
+					options: { strip: SELECTED_INPUT },
+					style: { bgcolor: GREY, color: WHITE },
+				},
+			],
+		})
+		add('input_next', {
+			type: 'simple',
+			name: 'Selected input: next',
+			style: style('▼'),
+			steps: [{ down: [{ actionId: 'input_select', options: { step: 'next' } }], up: [] }],
+			feedbacks: [],
+		})
+		const disconnected = {
+			feedbackId: 'strip_disconnected',
+			options: { strip: SELECTED_INPUT },
+			style: { bgcolor: GREY, color: WHITE },
+		} as const
+		add('input_selected_mute', {
+			type: 'simple',
+			name: 'Selected input: mute (MIXER)',
+			style: style(`${v('selected_input_name')}\nMUTE`),
+			steps: [{ down: [{ actionId: 'strip_mute', options: { ...selected, set: 'toggle' } }], up: [] }],
+			feedbacks: [{ feedbackId: 'strip_mute', options: selected, style: { bgcolor: RED, color: WHITE } }, disconnected],
+		})
+		add('input_selected_solo', {
+			type: 'simple',
+			name: 'Selected input: solo (MIXER)',
+			style: style(`${v('selected_input_name')}\nSOLO`),
+			steps: [{ down: [{ actionId: 'strip_solo', options: { ...selected, set: 'toggle' } }], up: [] }],
+			feedbacks: [
+				{ feedbackId: 'strip_solo', options: selected, style: { bgcolor: YELLOW, color: BLACK } },
+				disconnected,
+			],
+		})
+		for (const [dir, db] of [
+			['up', 1],
+			['down', -1],
+		] as const)
+			add(`input_selected_fader_${dir}`, {
+				type: 'simple',
+				name: `Selected input: fader ${dir} 1 dB (MIXER)`,
+				style: style(`${v('selected_input_name')}\n${dir === 'up' ? '+' : '-'}1 dB\n${v('selected_input_gain')}`),
+				steps: [{ down: [{ actionId: 'strip_fader_step', options: { ...selected, db } }], up: [] }],
+				feedbacks: [],
+			})
+		sections.push({ id: 'selected_input', name: 'Selected input (step through)', definitions: select })
+	}
 
 	// Buses: mute everywhere; dim and mono where the bus has them
 	const busses: string[] = []
@@ -152,6 +234,44 @@ export function UpdatePresets(self: ModuleInstance): void {
 		}
 		talk.push(`talk_cue_${id}`)
 	}
+	// C > M: each cue bus with its own mix on the monitors, toggled
+	for (const { id, label } of busChoices(model)) {
+		if (!model.bus(id)?.hasCueToMonitors || model.cueReturnStrip(id) === undefined) continue
+		const options = { bus: id }
+		presets[`cue_to_monitors_${id}`] = {
+			type: 'simple',
+			name: `${label} on the monitors (C > M)`,
+			style: style(`C > M\n${label}`),
+			steps: [{ down: [{ actionId: 'cue_to_monitors', options: { ...options, set: 'toggle' } }], up: [] }],
+			feedbacks: [{ feedbackId: 'cue_to_monitors', options, style: { bgcolor: YELLOW, color: BLACK } }],
+		}
+		talk.push(`cue_to_monitors_${id}`)
+	}
+	// M > C: the monitor mix to each cue bus with its own mix, toggled, and to all of them
+	const monToCue: string[] = []
+	for (const { id, label } of busChoices(model)) {
+		if (!model.bus(id)?.hasCueToMonitors || model.cueReturnStrip(id) === undefined) continue
+		const options = { bus: id }
+		presets[`monitors_to_cue_${id}`] = {
+			type: 'simple',
+			name: `Monitor mix to ${label} (M > C)`,
+			style: style(`M > C\n${label}`),
+			steps: [{ down: [{ actionId: 'monitors_to_cue', options: { ...options, set: 'toggle' } }], up: [] }],
+			feedbacks: [{ feedbackId: 'monitors_to_cue', options, style: { bgcolor: YELLOW, color: BLACK } }],
+		}
+		monToCue.push(`monitors_to_cue_${id}`)
+	}
+	if (monToCue.length > 0) {
+		presets.monitors_to_cue_all = {
+			type: 'simple',
+			name: 'Monitor mix to every cue bus (M > C ALL), or clear',
+			style: style('M > C\nALL'),
+			steps: [{ down: [{ actionId: 'monitors_to_cue_all', options: { set: 'toggle' } }], up: [] }],
+			feedbacks: [{ feedbackId: 'monitors_to_cue_any', options: {}, style: { bgcolor: YELLOW, color: BLACK } }],
+		}
+		monToCue.push('monitors_to_cue_all')
+	}
+	talk.push(...monToCue)
 	if (talk.length > 0) {
 		presets.talk_all = {
 			type: 'simple',
@@ -200,6 +320,15 @@ export function UpdatePresets(self: ModuleInstance): void {
 		}
 	}
 	if (soundId.length > 0) sections.push({ id: 'soundid', name: 'SoundID', definitions: soundId })
+
+	presets.identify = {
+		type: 'simple',
+		name: 'Identify the Anubis',
+		style: style('IDENTIFY'),
+		steps: [{ down: [{ actionId: 'identify', options: { set: 'toggle' } }], up: [] }],
+		feedbacks: [{ feedbackId: 'identify', options: {}, style: { bgcolor: BLUE, color: WHITE } }],
+	}
+	sections.push({ id: 'device', name: 'Anubis', definitions: ['identify'] })
 
 	self.setPresetDefinitions(sections, presets)
 }

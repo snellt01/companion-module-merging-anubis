@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AnubisConnection, type AnubisEvents } from '../anubis.js'
 import { BayeuxListener } from '../bayeux.js'
 import { AnubisModel } from '../model.js'
-import { stripFader, stripMute, talkToAll, talkToCue } from '../writes.js'
+import { identify, monitorsToCue, stripFader, stripMute, talkToAll, talkToCue } from '../writes.js'
 import { FakeAnubis, fixtureState } from './fake-anubis.js'
 
 const SEND = (strip: number, bus: number) =>
@@ -113,6 +113,30 @@ describe('AnubisConnection against a pretend Anubis', () => {
 		await Promise.all([press, release])
 		expect(fake.published.map((c) => c.value)).toEqual([{ talking_to_cue: true }, { talking_to_cue: false }])
 		expect(latest?.bus(3)?.talking).toBe(false)
+	})
+
+	it('turns identify on and sees it come back on $.identity', async () => {
+		fake.expect('$.identity', { identify: true })
+		connection = new AnubisConnection({ url, retryMs: 50 }, events)
+		connection.start()
+		await waitFor(() => loads === 1)
+		expect(await connection.write(identify(latest!, 'on')!)).toBe(true)
+		expect(fake.published).toEqual([{ path: '$.identity', value: { identify: true } }])
+		expect(latest?.identify).toBe(true)
+	})
+
+	it('sends M > C to the return strip and sees the cue bus take it', async () => {
+		const STRIP6 = '$._oem_ui_process_engine.music.mixer.strips[?(@.id==6)][0]'
+		const CUE2 = '$._oem_ui_process_engine.music.mixer.busses[?(@.id==3)][0]'
+		fake.expect(STRIP6, { monitoring_to_cue: true })
+		// As with C > M, the Anubis reports the bus as well as the strip
+		fake.echo = (c) => [c, { path: CUE2, value: { monitoring_to_cue: true } }]
+		connection = new AnubisConnection({ url, retryMs: 50 }, events)
+		connection.start()
+		await waitFor(() => loads === 1)
+		expect(await connection.write(monitorsToCue(latest!, 3, 'on')!)).toBe(true)
+		expect(fake.published).toEqual([{ path: STRIP6, value: { monitoring_to_cue: true } }])
+		expect(latest?.bus(3)?.monitorsToCue).toBe(true)
 	})
 
 	it('sends writes made together one at a time, in order', async () => {

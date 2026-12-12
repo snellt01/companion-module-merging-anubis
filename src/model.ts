@@ -31,6 +31,8 @@ const NO_MUTE_SOLO_TYPES = new Set([2, 3, 6])
 const FADER_TYPES = new Set([1, 4, 7])
 // Strip types whose menu offers TALK INPUT (on a monitor bus): music input, talk mics.
 const TALK_INPUT_TYPES = new Set([1, 2, 3])
+// A cue bus's return strips: ids 2 × the bus id and the next.
+export const CUE_RETURN_TYPE = 6
 
 export interface Strip {
 	id: number
@@ -77,6 +79,13 @@ export interface Bus {
 	talking: boolean
 	/** The web UI gives this bus a TALK button: a cue bus with its own mix (cue mode 0) */
 	hasTalk: boolean
+	/**
+	 * The web UI gives this bus C > M (cue to monitors) and M > C (monitors
+	 * to cue) buttons: a cue bus with its own mix
+	 */
+	hasCueToMonitors: boolean
+	/** M > C: the monitor mix is sent to this cue bus */
+	monitorsToCue: boolean
 	/** The SoundID Reference profile in use (`soundid_profile`), -1 for none */
 	soundId: number
 	/** The web UI offers SoundID on this bus: a monitor or cue bus, not on the Neumann edition */
@@ -247,6 +256,33 @@ export class AnubisModel {
 		return typeof input === 'number' ? input : null
 	}
 
+	/**
+	 * The cue bus on the monitors by C > M (MIXER's `cue_to_monitoring`, as
+	 * the web UI reads it): a bus id, -1 for none, null when not in the state
+	 */
+	get cueOnMonitors(): number | null {
+		const mixerBus = arr(this.mixer.busses)
+			.map(obj)
+			.find((b) => num(b.id, -1) === 0)
+		const cue = mixerBus?.cue_to_monitoring
+		return typeof cue === 'number' ? cue : null
+	}
+
+	/** The settings page has turned C > M and M > C off; null when not in the state */
+	get cueMonitoringDisabled(): boolean | null {
+		const disabled = obj(this.mixer.settings).cue_monitoring_disabled
+		return typeof disabled === 'boolean' ? disabled : null
+	}
+
+	/** A cue bus's first return strip (id 2 × the bus id), shown or not; undefined when it isn't in the mixer */
+	cueReturnStrip(busId: number): number | undefined {
+		const id = busId * 2
+		const strip = arr(this.mixer.strips)
+			.map(obj)
+			.find((s) => num(s.id, -1) === id)
+		return strip && num(strip.type, -1) === CUE_RETURN_TYPE ? id : undefined
+	}
+
 	/** The SoundID Reference profiles loaded on the Anubis; null when the state has no list */
 	get soundIdProfiles(): SoundIdProfile[] | null {
 		const profiles = obj(obj(this.tree._oem_ui_process_engine).room_correction).profiles
@@ -285,6 +321,8 @@ export class AnubisModel {
 					cueMode,
 					talking: bool(b.talking_to_cue),
 					hasTalk: cueMode === 0,
+					hasCueToMonitors: cueMode === 0,
+					monitorsToCue: bool(b.monitoring_to_cue),
 					soundId: num(b.soundid_profile, -1),
 					hasSoundId: (type === 1 || type === 2) && !neumann,
 				}
@@ -337,6 +375,55 @@ export class AnubisModel {
 	preamp(inputId: number): Preamp | undefined {
 		return this.preamps().find((p) => p.inputId === inputId)
 	}
+
+	/**
+	 * The mixer's inputs as the web UI shows them: strips with a fader (music
+	 * and DAW inputs, effect returns), in on-screen order, a linked pair shown
+	 * as one strip once (by its first strip), with a short name and whether
+	 * its input is connected (a pair: either side)
+	 */
+	shownInputs(): { id: number; name: string; connected: boolean }[] {
+		const strips = this.strips()
+		return strips
+			.filter((s) => s.hasFader && (s.partnerId === null || s.isPairLeader))
+			.map((s) => {
+				const partner = s.partnerId === null ? undefined : strips.find((p) => p.id === s.partnerId)
+				return {
+					id: s.id,
+					name: partner ? pairName(s.name, partner.name) : s.name,
+					connected: s.connected || partner?.connected === true,
+				}
+			})
+	}
+}
+
+const SIDE = /^(.*?)[\s_-]?[LR]$/i
+
+/**
+ * A short name for a linked pair from its two strips' names: the shared
+ * name without its sides ("Mac-L" and "Mac-R": "Mac"), or the shared start
+ * with both endings, keeping numbers whole ("LINE 1" and "LINE 2": "LINE
+ * 1/2"; "AES 9" and "AES 10": "AES 9/10"). Otherwise both names.
+ */
+export function pairName(left: string, right: string): string {
+	const l = SIDE.exec(left)
+	const r = SIDE.exec(right)
+	if (l && r && l[1] !== '' && l[1] === r[1] && left.slice(-1).toUpperCase() !== right.slice(-1).toUpperCase()) {
+		return l[1]
+	}
+	let common = 0
+	while (common < left.length && common < right.length && left[common] === right[common]) common++
+	// Don't split a number: "AES67-10" and "AES67-11" share "AES67-1"
+	while (
+		common > 0 &&
+		/\d/.test(left[common - 1]) &&
+		(/\d/.test(left[common] ?? '') || /\d/.test(right[common] ?? ''))
+	) {
+		common--
+	}
+	const start = left.slice(0, common)
+	if (start.trim() === '' || common === left.length || common === right.length) return `${left} + ${right}`
+	return `${start}${left.slice(common)}/${right.slice(common)}`
 }
 
 /** Tenths of a dB as text: "-12.5", "+6.0", "-inf" */

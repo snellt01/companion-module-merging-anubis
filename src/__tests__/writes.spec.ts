@@ -6,8 +6,12 @@ import {
 	busMaster,
 	busRef,
 	busSoundId,
+	cueToMonitors,
+	identify,
 	isAllowedWrite,
 	levelFromDb,
+	monitorsToCue,
+	monitorsToCueAll,
 	preampGain,
 	preampLowCut,
 	preampMode,
@@ -383,6 +387,112 @@ describe('talkback writes', () => {
 	})
 })
 
+describe('cueToMonitors', () => {
+	const BUS = (id: number) => `${MIX}.busses[?(@.id==${id})][0]`
+	const STRIP = (id: number) => `${MIX}.strips[?(@.id==${id})][0]`
+	const onMonitors = (cue: number) => {
+		const tree = fixtureState()
+		applyChange(tree, BUS(0), { cue_to_monitoring: cue })
+		return new AnubisModel(tree)
+	}
+
+	it('puts a cue bus on the monitors through its first return strip, as its C > M button does', () => {
+		const write = cueToMonitors(model(), 3, 'toggle')
+		expect(write).toMatchObject({ path: STRIP(6), value: { cue_to_monitoring: 3 }, control: 'cue to monitors' })
+		expect(write?.description).toBe('CUE2 on the monitors (C > M)')
+		expect(write?.confirmed(model())).toBe(false)
+		expect(write?.confirmed(onMonitors(3))).toBe(true)
+	})
+
+	it('takes it off with -1, and does nothing when already there', () => {
+		const write = cueToMonitors(onMonitors(3), 3, 'toggle')
+		expect(write).toMatchObject({ path: STRIP(6), value: { cue_to_monitoring: -1 } })
+		expect(write?.confirmed(model())).toBe(true)
+		expect(cueToMonitors(onMonitors(3), 3, 'on')).toBeNull()
+		expect(cueToMonitors(model(), 3, 'off')).toBeNull()
+	})
+
+	it('leaves another cue bus on the monitors alone when told off, and replaces it when told on', () => {
+		expect(cueToMonitors(onMonitors(4), 3, 'off')).toBeNull()
+		expect(cueToMonitors(onMonitors(4), 3, 'toggle')?.value).toEqual({ cue_to_monitoring: 3 })
+	})
+
+	it('is only on cue buses with their own mix whose return strip is in the mixer', () => {
+		expect(() => cueToMonitors(model(), 2, 'on')).toThrow('CUE1 has no C > M button') // cue mode 1
+		expect(() => cueToMonitors(model(), 0, 'on')).toThrow('MIXER has no C > M button')
+		expect(() => cueToMonitors(model(), 12, 'on')).toThrow('no bus 12')
+		expect(() => cueToMonitors(model(), 4, 'on')).toThrow("CUE3's return strip isn't in the mixer")
+	})
+
+	it('refuses while the settings page has cue monitoring off, as the web UI does', () => {
+		const tree = fixtureState()
+		applyChange(tree, `${MIX}.settings`, { cue_monitoring_disabled: true })
+		expect(() => cueToMonitors(new AnubisModel(tree), 3, 'on')).toThrow('turned off in the mixer settings')
+	})
+})
+
+describe('monitorsToCue', () => {
+	const BUS = (id: number) => `${MIX}.busses[?(@.id==${id})][0]`
+	const STRIP = (id: number) => `${MIX}.strips[?(@.id==${id})][0]`
+	const withMonToCue = (...busses: number[]) => {
+		const tree = fixtureState()
+		for (const b of busses) applyChange(tree, BUS(b), { monitoring_to_cue: true })
+		return new AnubisModel(tree)
+	}
+
+	it('sends the monitor mix to a cue bus through its first return strip, as its M > C button does', () => {
+		const write = monitorsToCue(model(), 3, 'toggle')
+		expect(write).toMatchObject({ path: STRIP(6), value: { monitoring_to_cue: true } })
+		expect(write?.description).toBe('M > C on for CUE2')
+		expect(write?.confirmed(model())).toBe(false)
+		expect(write?.confirmed(withMonToCue(3))).toBe(true)
+	})
+
+	it('turns it off, and does nothing when already there', () => {
+		expect(monitorsToCue(withMonToCue(3), 3, 'toggle')?.value).toEqual({ monitoring_to_cue: false })
+		expect(monitorsToCue(withMonToCue(3), 3, 'on')).toBeNull()
+		expect(monitorsToCue(model(), 3, 'off')).toBeNull()
+	})
+
+	it('is only on cue buses with their own mix whose return strip is in the mixer', () => {
+		expect(() => monitorsToCue(model(), 2, 'on')).toThrow('CUE1 has no M > C button')
+		expect(() => monitorsToCue(model(), 0, 'on')).toThrow('MIXER has no M > C button')
+		expect(() => monitorsToCue(model(), 4, 'on')).toThrow("CUE3's return strip isn't in the mixer")
+	})
+
+	it('refuses while the settings page has cue monitoring off, as the web UI does', () => {
+		const tree = fixtureState()
+		applyChange(tree, `${MIX}.settings`, { cue_monitoring_disabled: true })
+		expect(() => monitorsToCue(new AnubisModel(tree), 3, 'on')).toThrow('turned off in the mixer settings')
+		expect(() => monitorsToCueAll(new AnubisModel(tree), 'on')).toThrow('turned off in the mixer settings')
+	})
+
+	it('M > C ALL: all on, or all off when any cue bus has it, to every cue bus with a return strip', () => {
+		// Only CUE2's return strips are in the fixture
+		expect(monitorsToCueAll(model(), 'toggle').map((w) => [w.path, w.value])).toEqual([
+			[STRIP(6), { monitoring_to_cue: true }],
+		])
+		// CUE3 (no return strip here) having M > C still makes the toggle clear
+		expect(monitorsToCueAll(withMonToCue(4), 'toggle')[0].value).toEqual({ monitoring_to_cue: false })
+		// On and off are sent whatever the state, as the web UI does
+		expect(monitorsToCueAll(withMonToCue(3), 'on')[0].value).toEqual({ monitoring_to_cue: true })
+	})
+})
+
+describe('identify', () => {
+	it('turns identify on and off on $.identity, as the web UI does', () => {
+		const write = identify(model(), 'toggle')
+		expect(write).toMatchObject({ path: '$.identity', value: { identify: true }, control: 'identify' })
+		const tree = fixtureState()
+		applyChange(tree, '$.identity', { identify: true })
+		const on = new AnubisModel(tree)
+		expect(write?.confirmed(on)).toBe(true)
+		expect(identify(on, 'toggle')?.value).toEqual({ identify: false })
+		expect(identify(on, 'on')).toBeNull()
+		expect(identify(model(), 'off')).toBeNull()
+	})
+})
+
 describe('busSoundId', () => {
 	const BUS = (id: number) => `${MIX}.busses[?(@.id==${id})][0]`
 	const HEADPHONES = 757008898 // on MIXER-ALT and CUE1 in the fixture
@@ -470,6 +580,16 @@ describe('isAllowedWrite', () => {
 		expect(isAllowedWrite({ path: BUS, value: { talking_to_cue: true } })).toBe(true)
 		expect(isAllowedWrite({ path: BUS, value: { talking_to_cue: 1 } })).toBe(false)
 		expect(isAllowedWrite({ path: BUS, value: { dim_level_on_talk: -150 } })).toBe(false)
+		const STRIP = `${MIX}.strips[?(@.id==6)][0]`
+		expect(isAllowedWrite({ path: STRIP, value: { cue_to_monitoring: 3 } })).toBe(true)
+		expect(isAllowedWrite({ path: STRIP, value: { cue_to_monitoring: -1 } })).toBe(true)
+		expect(isAllowedWrite({ path: STRIP, value: { cue_to_monitoring: -2 } })).toBe(false)
+		expect(isAllowedWrite({ path: STRIP, value: { cue_to_monitoring: true } })).toBe(false)
+		expect(isAllowedWrite({ path: STRIP, value: { monitoring_to_cue: true } })).toBe(true)
+		expect(isAllowedWrite({ path: STRIP, value: { monitoring_to_cue: 1 } })).toBe(false)
+		expect(isAllowedWrite({ path: STRIP, value: { talking_to_cue: true } })).toBe(false)
+		expect(isAllowedWrite({ path: STRIP, value: { name: 'X' } })).toBe(false)
+		expect(isAllowedWrite({ path: BUS, value: { cue_to_monitoring: -1 } })).toBe(false)
 		const SETTINGS = `${MIX}.settings`
 		expect(isAllowedWrite({ path: SETTINGS, value: { talk_input: 1000 } })).toBe(true)
 		expect(isAllowedWrite({ path: SETTINGS, value: { talk_input: -1 } })).toBe(false)
@@ -485,7 +605,11 @@ describe('isAllowedWrite', () => {
 		expect(isAllowedWrite({ path: '$._modules[?(@.id==154)][0].custom.ins', value: { lock: true } })).toBe(false)
 		expect(isAllowedWrite({ path: '$._modules[?(@.id==154)][0]', value: { lock: true } })).toBe(false)
 		expect(isAllowedWrite({ path: `${SEND(1210, 0)}.x`, value: { mute: true } })).toBe(false)
-		expect(isAllowedWrite({ path: '$.identity', value: { identify: true } })).toBe(false)
+		expect(isAllowedWrite({ path: '$.identity', value: { identify: true } })).toBe(true)
+		expect(isAllowedWrite({ path: '$.identity', value: { identify: 'on' } })).toBe(false)
+		expect(isAllowedWrite({ path: '$.identity', value: { name: 'X' } })).toBe(false)
+		expect(isAllowedWrite({ path: '$.identity', value: { anubis_mission: 3 } })).toBe(false)
+		expect(isAllowedWrite({ path: '$.identity.x', value: { identify: true } })).toBe(false)
 		expect(isAllowedWrite({ path: '$.network', value: { mute: true } })).toBe(false)
 	})
 })

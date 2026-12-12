@@ -2,9 +2,10 @@
 
 Controls a Merging Anubis in the **Music mission** through its web API:
 mixer faders, mutes, solos and pan, bus master, mute, dim and mono,
-SoundID Reference on the monitor and cue buses, talkback, and the
-preamps. Buttons show the Anubis's current state, whether a change
-was made in Companion, on the unit, in its web UI or over OSC.
+SoundID Reference on the monitor and cue buses, talkback, C > M (a cue
+bus on the monitors) and M > C (the monitor mix to a cue bus), the
+preamps, and identify. Buttons show the Anubis's current state, whether a
+change was made in Companion, on the unit, in its web UI or over OSC.
 
 Strips, buses and preamps can all be changed from buttons, but only where
 the Anubis's own web UI would let you change them.
@@ -18,6 +19,9 @@ the Anubis's own web UI would let you change them.
 
 - **Strip: muted / solo**: a strip on a chosen bus. A linked pair shown
   as one strip on the Anubis (e.g. "Stream-L + Stream-R") is one choice.
+  The strip can be **Selected input**: whichever input the ▲ / ▼ keys
+  have chosen (as in the strip fader level and input disconnected
+  feedbacks).
 - **Strip: fader level**: a strip's fader on a chosen bus is at or
   above, or below, a level in dB (to a tenth; -144.5 is -inf). A linked
   pair shown as one strip uses its shared fader.
@@ -30,15 +34,44 @@ the Anubis's own web UI would let you change them.
 - **Preamp: input type**: mic, line or instrument.
 - **Talkback: talking to a cue bus / to any cue bus**, and **Talkback:
   source** (a strip is the talkback's input).
+- **Cue bus: on the monitors (C > M)**: a chosen cue bus is the one on
+  the monitors.
+- **Cue bus: monitor mix sent to it (M > C)**, and **M > C on for any
+  cue bus** (for an M > C ALL button).
+- **Strip: input disconnected**: the strip's input isn't connected. The
+  Anubis then refuses its mute, solo and pan, and its web UI greys them
+  out; the strip presets turn grey.
+- **Anubis: identify on**.
 
 ### Variables
 
 Numbers in the names are the Anubis's own ids (MIC 1 is 1000, MIC 2 is
 1001, the MIXER bus is 0); the variables list shows which is which.
 
+- `inputs`, `input_names`, `input_count`: the mixer's inputs as the
+  Anubis shows them, in its on-screen order: strips with a fader (music
+  and DAW inputs, effect returns), a linked pair shown as one strip
+  once. `inputs` is a list of strip ids and `input_names` a list of
+  short names in the same order (a pair "Mac-L" and "Mac-R" is "Mac",
+  "LINE 1" and "LINE 2" is "LINE 1/2"). They follow the Anubis when
+  strips are moved, renamed, linked or unlinked, so a page that steps
+  through the inputs can use them in expressions instead of a fixed
+  list (`input_count` is where to wrap round).
+- `connected_inputs`, `connected_input_names`, `connected_input_count`:
+  the same, leaving out inputs that aren't connected (a linked pair is in
+  while either side is), for pages that skip unused inputs.
+- `selected_input` (strip id), `selected_input_name`,
+  `selected_input_number` (its place among the connected inputs, from 1;
+  empty while it's disconnected), `selected_input_gain` (on MIXER) and
+  `selected_input_connected`: the input the ▲ / ▼ keys have chosen
+  (**Selected input: step**). Until one is chosen, the first connected
+  input.
+- `input_<n>_id` and `input_<n>_name`: the same, one variable each, for
+  the input at on-screen position `n` (from 1)
 - `strip_<id>_name`, `_gain` (fader on MIXER in dB, `-inf` when off; a
   linked pair shows its shared fader, as the Anubis does), `_mute`,
-  `_solo`, `_pan` (-100 left to 100 right), all on MIXER
+  `_solo`, `_pan` (-100 left to 100 right), all on MIXER, and
+  `_connected` (its input is connected)
 - `strip_<id>_bus<bus id>_gain` and `_pan`: the same on each other bus
   the strip is shown on (e.g. `strip_1000_bus3_gain`, MIC 1 on CUE2).
   Pan can differ from bus to bus; on buses where the Anubis links pan
@@ -50,10 +83,12 @@ Numbers in the names are the Anubis's own ids (MIC 1 is 1000, MIC 2 is
   `_soundid_target` (its target mode: Flat, Custom or TranslationCheck)
 - `talk_input` (the talkback source's strip name) and `talk_input_id`
   (its ID; 998 is the built-in talk mic)
+- `cue_on_monitors`: the cue bus on the monitors by C > M, empty when none
+- `bus_<id>_mon_to_cue`: M > C is on, for each cue bus with its own mix
 - `preamp_<id>_mode`, `_gain` (dB), `_phase`, `_lowcut`, `_cut`, `_lock`,
   and where the preamp has them `_48v`, `_pad` and `_lift` (boost, which
   the Anubis stores as `lift`)
-- `device_name`, `firmware`
+- `device_name`, `firmware`, `identify`
 
 ### Actions
 
@@ -134,6 +169,32 @@ Numbers in the names are the Anubis's own ids (MIC 1 is 1000, MIC 2 is
 - **Talkback: source**: the input the talkback uses, as TALK INPUT in a
   strip's menu: a music input or talk mic strip shown on MIXER or
   MIXER-ALT. TALK is the built-in talk mic.
+- **Cue bus: C > M (listen on the monitors)**: on, off or toggle, as the
+  cue bus's C > M button: puts that cue bus on the monitors (MIXER and
+  MIXER-ALT) in place of the mix. One cue bus at a time: turning one on
+  replaces any other, and Off only takes off the chosen bus. Only cue
+  buses with their own mix, and refused while cue monitoring is turned
+  off in the Anubis's settings. It doesn't change talkback: talking to a
+  cue bus carries on when that bus or another goes on the monitors.
+- **Cue bus: M > C (send the monitor mix to it)**: on, off or toggle, as
+  the M > C button on the cue bus's return strip: the cue bus gets the
+  monitor mix. Turning it on for a cue bus that C > M has put on the
+  monitors takes it off them (the Anubis does this itself). Only cue
+  buses with their own mix, and refused while cue monitoring is turned
+  off in the Anubis's settings.
+- **Cue bus: M > C ALL**: M > C on every cue bus with its own mix. Toggle
+  turns them all off if any has M > C on (the Anubis's M > C CLEAR),
+  otherwise all on.
+- **Anubis: identify**: on, off or toggle, as the web UI's Identify me
+  switch: the Anubis shows itself.
+- **Selected input: step**: next, previous, first or last of the
+  connected inputs, in the Anubis's on-screen order (a linked pair once),
+  wrapping round. Nothing is sent to the Anubis: it only chooses the
+  input that the strip mute, solo, fader and pan actions act on when
+  their strip is set to **Selected input**. From an input that has been
+  disconnected, next goes to the first and previous to the last. The
+  choice is kept by the module, and starts again at the first connected
+  input when Companion or the connection restarts.
 - **Read the Anubis state again**: reads everything again. Sends nothing
   to the mixer.
 
@@ -142,8 +203,15 @@ Numbers in the names are the Anubis's own ids (MIC 1 is 1000, MIC 2 is
 Ready-made buttons, listed once the Anubis has been read, from its own
 strips, buses and preamps:
 
-- **Strips (MIXER)**: mute and solo (where the strip has them) and fader
-  up / down 1 dB showing the level, for each strip.
+- **Strips (MIXER)**: mute and solo (where the strip has them; grey
+  while its input is disconnected) and fader up / down 1 dB showing the
+  level, for each strip.
+- **Selected input (step through)**: ▲ and ▼ (previous and next
+  connected input), a key showing the selected input's name and level
+  on MIXER, and its mute, solo and fader up / down 1 dB on MIXER (grey
+  while its input is disconnected). The keys follow strips that are
+  moved, renamed, linked or connected on the Anubis. Change the bus in
+  the keys' actions and feedbacks to use them on a cue mix.
 - **Buses**: mute for each bus; dim and mono for MIXER, MIXER-ALT and a
   cue bus following the mix.
 - **Preamps**: 48 V, phase, low cut, cut and lock (where the preamp has
@@ -151,8 +219,11 @@ strips, buses and preamps:
 - **SoundID**: each profile on each monitor and cue bus, as a toggle
   lit while the bus uses that profile.
 - **Talkback**: TALK for each cue bus with a TALK button and TALK ALL
-  (tap to latch, hold to talk while held); and a source button for each
-  strip that can be the talkback's input.
+  (tap to latch, hold to talk while held); C > M for each cue bus with
+  its own mix (lit while that bus is on the monitors); M > C for each of
+  them and M > C ALL (lit while M > C is on); and a source button for
+  each strip that can be the talkback's input.
+- **Anubis**: identify.
 
 Each lights up with the state, whatever changed it. After placing one,
 its strip or bus can be changed in the button's action and feedback.

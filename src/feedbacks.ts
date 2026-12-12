@@ -1,6 +1,7 @@
 import type { CompanionFeedbackDefinitions, DropdownChoice } from '@companion-module/base'
 import type ModuleInstance from './main.js'
 import { type AnubisModel, INPUT_MODES, type Preamp, stripLabel } from './model.js'
+import { SELECTED_INPUT } from './selection.js'
 
 type StripOptions = { strip: number; bus: number }
 type BusOptions = { bus: number }
@@ -21,6 +22,11 @@ export type FeedbacksSchema = {
 	talk_any: { type: 'boolean'; options: Record<string, never> }
 	talk_input: { type: 'boolean'; options: { strip: number } }
 	bus_soundid: { type: 'boolean'; options: { bus: number; profile: number } }
+	cue_to_monitors: { type: 'boolean'; options: BusOptions }
+	monitors_to_cue: { type: 'boolean'; options: BusOptions }
+	monitors_to_cue_any: { type: 'boolean'; options: Record<string, never> }
+	strip_disconnected: { type: 'boolean'; options: { strip: number } }
+	identify: { type: 'boolean'; options: Record<string, never> }
 }
 
 type PreampSetting = 'phantom' | 'pad' | 'lift' | 'phase' | 'lowCut' | 'cut' | 'lock'
@@ -41,6 +47,7 @@ export const BLUE = 0x0050c8
 export const GREEN = 0x009900
 export const WHITE = 0xffffff
 export const BLACK = 0x000000
+export const GREY = 0x404040
 
 /** Strips for a list: a linked pair shown as one strip is one entry */
 export function stripChoices(model: AnubisModel | null): DropdownChoice<number>[] {
@@ -76,8 +83,17 @@ export function UpdateFeedbacks(self: ModuleInstance): void {
 
 	// allowCustom: the lists are empty until the Anubis's state has been
 	// read, and Companion checks saved buttons against them at start-up.
+	// "Selected input" first: whichever input the ▲ / ▼ keys chose
+	const withSelected = model() ? [{ id: SELECTED_INPUT, label: 'Selected input (▲ / ▼)' }, ...strips] : strips
 	const stripOptions = [
-		{ type: 'dropdown', id: 'strip', label: 'Strip', choices: strips, default: strips[0]?.id ?? 0, allowCustom: true },
+		{
+			type: 'dropdown',
+			id: 'strip',
+			label: 'Strip',
+			choices: withSelected,
+			default: strips[0]?.id ?? 0,
+			allowCustom: true,
+		},
 		{ type: 'dropdown', id: 'bus', label: 'Bus', choices: busses, default: 0, allowCustom: true },
 	] as const
 	const busOption = [
@@ -92,7 +108,11 @@ export function UpdateFeedbacks(self: ModuleInstance): void {
 		allowCustom: true,
 	} as const
 
-	const send = (o: StripOptions) => model()?.strip(Number(o.strip))?.sends.get(Number(o.bus))
+	const stripOf = (strip: number) => {
+		const m = model()
+		return m ? m.strip(self.strip(m, strip)) : undefined
+	}
+	const send = (o: StripOptions) => stripOf(o.strip)?.sends.get(Number(o.bus))
 	const bus = (o: BusOptions) => model()?.bus(Number(o.bus))
 	const preamp = (id: number): Preamp | undefined => model()?.preamp(Number(id))
 
@@ -252,6 +272,49 @@ export function UpdateFeedbacks(self: ModuleInstance): void {
 				const profile = Number(fb.options.profile)
 				return used !== -1 && (profile === ANY_PROFILE || used === profile)
 			},
+		},
+		cue_to_monitors: {
+			type: 'boolean',
+			name: 'Cue bus: on the monitors (C > M)',
+			defaultStyle: { bgcolor: YELLOW, color: BLACK },
+			options: [...busOption],
+			callback: (fb) => model()?.cueOnMonitors === Number(fb.options.bus),
+		},
+		monitors_to_cue: {
+			type: 'boolean',
+			name: 'Cue bus: monitor mix sent to it (M > C)',
+			defaultStyle: { bgcolor: YELLOW, color: BLACK },
+			options: [...busOption],
+			callback: (fb) => bus(fb.options)?.monitorsToCue ?? false,
+		},
+		monitors_to_cue_any: {
+			type: 'boolean',
+			name: 'Cue bus: M > C on for any cue bus',
+			defaultStyle: { bgcolor: YELLOW, color: BLACK },
+			options: [],
+			callback: () =>
+				model()
+					?.busses()
+					.some((b) => b.type === 2 && b.monitorsToCue) ?? false,
+		},
+		strip_disconnected: {
+			type: 'boolean',
+			name: 'Strip: input disconnected',
+			description:
+				"A strip's input isn't connected (the Anubis then refuses its mute, solo and pan, and the web UI greys them out)",
+			defaultStyle: { bgcolor: GREY, color: WHITE },
+			options: [{ ...stripOptions[0] }],
+			callback: (fb) => {
+				const strip = stripOf(fb.options.strip)
+				return strip !== undefined && !strip.connected
+			},
+		},
+		identify: {
+			type: 'boolean',
+			name: 'Anubis: identify on',
+			defaultStyle: { bgcolor: BLUE, color: WHITE },
+			options: [],
+			callback: () => model()?.identify ?? false,
 		},
 	}
 	self.setFeedbackDefinitions(definitions)

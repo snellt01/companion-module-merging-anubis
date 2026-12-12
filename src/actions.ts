@@ -7,6 +7,10 @@ import {
 	busMaster,
 	busRef,
 	busSoundId,
+	cueToMonitors,
+	identify,
+	monitorsToCue,
+	monitorsToCueAll,
 	type OnOff,
 	type PadMode,
 	preampGain,
@@ -24,6 +28,7 @@ import {
 	talkToCue,
 } from './writes.js'
 import { DEFAULT_HOLD_MS, type TalkEvent } from './talkback.js'
+import { SELECTED_INPUT, type SelectStep } from './selection.js'
 
 type StripButtonOptions = { strip: number; bus: number; set: OnOff }
 type StripLevelOptions = { strip: number; bus: number; db: number }
@@ -46,6 +51,11 @@ export type ActionsSchema = {
 	bus_mono: { options: BusButtonOptions }
 	bus_ref: { options: { bus: number } }
 	bus_soundid: { options: { bus: number; profile: number; set: OnOff } }
+	cue_to_monitors: { options: BusButtonOptions }
+	monitors_to_cue: { options: BusButtonOptions }
+	monitors_to_cue_all: { options: { set: OnOff } }
+	identify: { options: { set: OnOff } }
+	input_select: { options: { step: SelectStep } }
 	preamp_mode: { options: { preamp: number; mode: number } }
 	preamp_gain: { options: { preamp: number; db: number } }
 	preamp_gain_step: { options: { preamp: number; db: number } }
@@ -101,6 +111,9 @@ const LEVEL_STEP = { label: 'Step (dB)', default: 1, min: -150, max: 150 }
 export function UpdateActions(self: ModuleInstance): void {
 	const model = self.anubis?.model ?? null
 	const stripsWhere = (has: (id: number) => boolean | undefined) => stripChoices(model).filter((c) => has(c.id))
+	// "Selected input" first, for keys that act on whichever input ▲ / ▼ chose
+	const withSelected = (choices: DropdownChoice<number>[]) =>
+		model ? [{ id: SELECTED_INPUT, label: 'Selected input (▲ / ▼)' }, ...choices] : choices
 	// Talk and cue return strips have no mute or solo buttons
 	const buttonStrips = stripsWhere((id) => model?.strip(id)?.hasMuteSolo)
 	// Talk, monitor return and cue return strips have no fader
@@ -112,6 +125,9 @@ export function UpdateActions(self: ModuleInstance): void {
 	const monitorBusses = busses.filter((b) => model?.bus(b.id)?.monitors)
 	const talkBusses = busses.filter((b) => model?.bus(b.id)?.hasTalk)
 	const soundIdBusses = busses.filter((b) => model?.bus(b.id)?.hasSoundId)
+	const cueToMonitorBusses = busses.filter(
+		(b) => model?.bus(b.id)?.hasCueToMonitors && model.cueReturnStrip(b.id) !== undefined,
+	)
 	const profiles = soundIdChoices(model)
 	// Music input and talk mic strips shown on MIXER or MIXER-ALT
 	const talkStrips = stripsWhere((id) => {
@@ -170,33 +186,33 @@ export function UpdateActions(self: ModuleInstance): void {
 		strip_mute: {
 			name: 'Strip: mute',
 			description: "Mutes or unmutes a strip on a bus, as the strip's mute button does",
-			options: [stripOption(buttonStrips), busOption(busses), onOffOption('Mute')],
+			options: [stripOption(withSelected(buttonStrips)), busOption(busses), onOffOption('Mute')],
 			callback: async ({ options: o }) => {
-				await self.write((m) => stripMute(m, Number(o.strip), Number(o.bus), o.set))
+				await self.write((m) => stripMute(m, self.strip(m, o.strip), Number(o.bus), o.set))
 			},
 		},
 		strip_solo: {
 			name: 'Strip: solo',
 			description: "Solos or unsolos a strip on a bus, as the strip's solo button does",
-			options: [stripOption(buttonStrips), busOption(busses), onOffOption('Solo')],
+			options: [stripOption(withSelected(buttonStrips)), busOption(busses), onOffOption('Solo')],
 			callback: async ({ options: o }) => {
-				await self.write((m) => stripSolo(m, Number(o.strip), Number(o.bus), o.set))
+				await self.write((m) => stripSolo(m, self.strip(m, o.strip), Number(o.bus), o.set))
 			},
 		},
 		strip_fader: {
 			name: 'Strip: fader level',
 			description: "Sets a strip's fader on a bus, in dB (-144.5 is -inf, +6 the top), as the web UI's fader does",
-			options: [stripOption(faderStrips), busOption(busses), dbOption(LEVEL)],
+			options: [stripOption(withSelected(faderStrips)), busOption(busses), dbOption(LEVEL)],
 			callback: async ({ options: o }) => {
-				await self.write((m) => stripFader(m, Number(o.strip), Number(o.bus), { to: Number(o.db) }))
+				await self.write((m) => stripFader(m, self.strip(m, o.strip), Number(o.bus), { to: Number(o.db) }))
 			},
 		},
 		strip_fader_step: {
 			name: 'Strip: fader up or down',
 			description: "Moves a strip's fader on a bus by a number of dB (negative for down), within -inf to +6 dB",
-			options: [stripOption(faderStrips), busOption(busses), dbOption(LEVEL_STEP)],
+			options: [stripOption(withSelected(faderStrips)), busOption(busses), dbOption(LEVEL_STEP)],
 			callback: async ({ options: o }) => {
-				await self.write((m) => stripFader(m, Number(o.strip), Number(o.bus), { by: Number(o.db) }))
+				await self.write((m) => stripFader(m, self.strip(m, o.strip), Number(o.bus), { by: Number(o.db) }))
 			},
 		},
 		strip_pan: {
@@ -204,24 +220,24 @@ export function UpdateActions(self: ModuleInstance): void {
 			description:
 				"Pans a strip, -100 (left) to 100 (right), as the web UI's pan control does. Only on buses whose pan isn't linked to the mix",
 			options: [
-				stripOption(panStrips),
+				stripOption(withSelected(panStrips)),
 				busOption(panBusses),
 				panOption({ label: 'Pan (-100 left, 0 centre, 100 right)', default: 0, min: -100, max: 100 }),
 			],
 			callback: async ({ options: o }) => {
-				await self.write((m) => stripPan(m, Number(o.strip), Number(o.bus), { to: Number(o.pan) }))
+				await self.write((m) => stripPan(m, self.strip(m, o.strip), Number(o.bus), { to: Number(o.pan) }))
 			},
 		},
 		strip_pan_step: {
 			name: 'Strip: pan left or right',
 			description: "Moves a strip's pan by a step (negative is to the left), within -100 to 100",
 			options: [
-				stripOption(panStrips),
+				stripOption(withSelected(panStrips)),
 				busOption(panBusses),
 				panOption({ label: 'Step (negative is left)', default: 10, min: -200, max: 200 }),
 			],
 			callback: async ({ options: o }) => {
-				await self.write((m) => stripPan(m, Number(o.strip), Number(o.bus), { by: Number(o.pan) }))
+				await self.write((m) => stripPan(m, self.strip(m, o.strip), Number(o.bus), { by: Number(o.pan) }))
 			},
 		},
 		bus_master: {
@@ -378,6 +394,63 @@ export function UpdateActions(self: ModuleInstance): void {
 			],
 			callback: async ({ options: o }) => {
 				await self.write((m) => busSoundId(m, Number(o.bus), Number(o.profile), o.set))
+			},
+		},
+		cue_to_monitors: {
+			name: 'Cue bus: C > M (listen on the monitors)',
+			description:
+				"Puts a cue bus with its own mix on the monitors, as its C > M button does; one cue bus at a time. Toggle takes it off when it's already on",
+			options: [busOption(cueToMonitorBusses), onOffOption('C > M')],
+			callback: async ({ options: o }) => {
+				await self.write((m) => cueToMonitors(m, Number(o.bus), o.set))
+			},
+		},
+		monitors_to_cue: {
+			name: 'Cue bus: M > C (send the monitor mix to it)',
+			description:
+				'Sends the monitor mix to a cue bus with its own mix, as the M > C button on its return strip does. Turning it on takes that cue bus off the monitors if C > M had put it there',
+			options: [busOption(cueToMonitorBusses), onOffOption('M > C')],
+			callback: async ({ options: o }) => {
+				await self.write((m) => monitorsToCue(m, Number(o.bus), o.set))
+			},
+		},
+		monitors_to_cue_all: {
+			name: 'Cue bus: M > C ALL',
+			description:
+				'M > C on every cue bus with its own mix. Toggle turns them all off if any has M > C on (M > C CLEAR), else all on',
+			options: [onOffOption('M > C')],
+			callback: async ({ options: o }) => {
+				await self.write((m) => monitorsToCueAll(m, o.set), { together: true })
+			},
+		},
+		identify: {
+			name: 'Anubis: identify',
+			description: "Makes the Anubis show itself, as the web UI's Identify me switch does",
+			options: [onOffOption('Identify')],
+			callback: async ({ options: o }) => {
+				await self.write((m) => identify(m, o.set))
+			},
+		},
+		input_select: {
+			name: 'Selected input: step',
+			description:
+				"Selects the next or previous connected input, in the Anubis's on-screen order, wrapping round (or the first or last). Strip actions and feedbacks set to Selected input then act on it. Nothing is sent to the Anubis",
+			options: [
+				{
+					type: 'dropdown',
+					id: 'step',
+					label: 'Select',
+					choices: [
+						{ id: 'next', label: 'Next' },
+						{ id: 'previous', label: 'Previous' },
+						{ id: 'first', label: 'First' },
+						{ id: 'last', label: 'Last' },
+					],
+					default: 'next',
+				},
+			],
+			callback: ({ options: o }) => {
+				self.selectInput(o.step)
 			},
 		},
 		talk_cue_button: {

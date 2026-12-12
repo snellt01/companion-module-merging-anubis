@@ -16,6 +16,7 @@ import { AnubisConnection } from './anubis.js'
 import { TalkButtons } from './talkback.js'
 import { type AnubisModel, MUSIC_MISSION, TESTED_FIRMWARE } from './model.js'
 import type { Write } from './writes.js'
+import { resolveStrip, type SelectStep, stepInput } from './selection.js'
 
 export type ModuleSchema = {
 	config: ModuleConfig
@@ -35,6 +36,8 @@ export default class ModuleInstance extends InstanceBase<ModuleSchema> {
 	private definitionsKey = ''
 	private lastValues = new Map<string, string>()
 	private firmwareWarned = ''
+	/** The input the ▲ / ▼ keys have selected (module only; null: the first connected) */
+	selected: number | null = null
 
 	constructor(internal: unknown) {
 		super(internal)
@@ -122,6 +125,21 @@ export default class ModuleInstance extends InstanceBase<ModuleSchema> {
 		for (const write of writes) if (!(await send(write))) return
 	}
 
+	/** Step the selected input; nothing is sent to the Anubis */
+	selectInput(step: SelectStep): void {
+		const model = this.anubis?.model
+		if (!model) return
+		const next = stepInput(model, this.selected, step)
+		if (next === null || next === this.selected) return
+		this.selected = next
+		this.changed(model)
+	}
+
+	/** A strip option's value, with "Selected input" resolved */
+	strip(model: AnubisModel, strip: unknown): number {
+		return resolveStrip(model, this.selected, Number(strip))
+	}
+
 	private connect(): void {
 		this.anubis = null
 		const host = this.config.host?.trim()
@@ -173,8 +191,9 @@ export default class ModuleInstance extends InstanceBase<ModuleSchema> {
 				// The buses it's shown on (its per-bus variables)
 				[...s.sends.values()].filter((send) => send.visible).map((send) => send.bus),
 			]),
-			model.busses().map((b) => [b.id, b.monitors, b.panEditable, b.hasTalk, b.hasSoundId]),
+			model.busses().map((b) => [b.id, b.monitors, b.panEditable, b.hasTalk, b.hasCueToMonitors, b.hasSoundId]),
 			soundIdChoices(model),
+			model.shownInputs().map((i) => [i.id, i.name]),
 		])
 		if (key !== this.definitionsKey) {
 			this.definitionsKey = key
@@ -182,9 +201,11 @@ export default class ModuleInstance extends InstanceBase<ModuleSchema> {
 			this.updateFeedbacks()
 			this.updatePresets()
 			this.updateVariableDefinitions()
+			// New definitions clear Companion's values: send them all again
+			this.lastValues.clear()
 		}
 		const changedValues: VariablesSchema = {}
-		for (const [id, value] of Object.entries(variableValues(model))) {
+		for (const [id, value] of Object.entries(variableValues(model, this.selected))) {
 			const text = JSON.stringify(value)
 			if (this.lastValues.get(id) !== text) {
 				this.lastValues.set(id, text)

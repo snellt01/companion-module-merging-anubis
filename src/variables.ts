@@ -1,6 +1,7 @@
 import type { CompanionVariableDefinitions, CompanionVariableValues } from '@companion-module/base'
 import type ModuleInstance from './main.js'
 import { type AnubisModel, formatGain, INPUT_MODES } from './model.js'
+import { selectedInput } from './selection.js'
 
 export type VariablesSchema = CompanionVariableValues
 
@@ -22,10 +23,27 @@ export function variableDefinitions(model: AnubisModel | null): CompanionVariabl
 	const defs: CompanionVariableDefinitions<VariablesSchema> = {
 		device_name: { name: 'Anubis name' },
 		firmware: { name: 'Anubis firmware version' },
+		identify: { name: 'Anubis identify on' },
 	}
 	if (!model) return defs
+	defs.inputs = { name: 'Inputs as shown: strip ids in on-screen order, linked pairs once (a list)' }
+	defs.input_names = { name: 'Inputs as shown: short names, in the same order (a list)' }
+	defs.input_count = { name: 'Inputs as shown: how many' }
+	defs.connected_inputs = { name: 'Connected inputs: strip ids in on-screen order, linked pairs once (a list)' }
+	defs.connected_input_names = { name: 'Connected inputs: short names, in the same order (a list)' }
+	defs.connected_input_count = { name: 'Connected inputs: how many' }
+	defs.selected_input = { name: 'Selected input (the ▲ / ▼ keys): strip id' }
+	defs.selected_input_name = { name: 'Selected input: short name' }
+	defs.selected_input_number = { name: 'Selected input: its place among the connected inputs (empty if not connected)' }
+	defs.selected_input_gain = { name: 'Selected input: level on MIXER (dB)' }
+	defs.selected_input_connected = { name: 'Selected input: connected' }
+	model.shownInputs().forEach((_, i) => {
+		defs[`input_${i + 1}_id`] = { name: `Input ${i + 1} on screen: strip id` }
+		defs[`input_${i + 1}_name`] = { name: `Input ${i + 1} on screen: short name` }
+	})
 	for (const s of model.strips()) {
 		defs[`strip_${s.id}_name`] = { name: `${s.name}: name` }
+		defs[`strip_${s.id}_connected`] = { name: `${s.name}: input connected` }
 		defs[`strip_${s.id}_gain`] = { name: `${s.name}: level on MIXER (dB)` }
 		defs[`strip_${s.id}_mute`] = { name: `${s.name}: muted on MIXER` }
 		defs[`strip_${s.id}_solo`] = { name: `${s.name}: solo on MIXER` }
@@ -43,11 +61,13 @@ export function variableDefinitions(model: AnubisModel | null): CompanionVariabl
 		defs[`bus_${b.id}_dim`] = { name: `${b.name}: dimmed` }
 		defs[`bus_${b.id}_mono`] = { name: `${b.name}: mono` }
 		if (b.hasTalk) defs[`bus_${b.id}_talk`] = { name: `${b.name}: talkback on` }
+		if (b.hasCueToMonitors) defs[`bus_${b.id}_mon_to_cue`] = { name: `${b.name}: M > C on` }
 		if (b.hasSoundId) {
 			defs[`bus_${b.id}_soundid`] = { name: `${b.name}: SoundID profile (empty when off)` }
 			defs[`bus_${b.id}_soundid_target`] = { name: `${b.name}: SoundID target mode` }
 		}
 	}
+	defs.cue_on_monitors = { name: 'Cue bus on the monitors by C > M (empty when none)' }
 	defs.talk_input = { name: 'Talkback source (strip name)' }
 	defs.talk_input_id = { name: 'Talkback source (strip id; 998 is the built-in talk mic)' }
 	for (const p of model.preamps()) {
@@ -65,14 +85,37 @@ export function variableDefinitions(model: AnubisModel | null): CompanionVariabl
 	return defs
 }
 
-export function variableValues(model: AnubisModel): CompanionVariableValues {
+export function variableValues(model: AnubisModel, selected: number | null = null): CompanionVariableValues {
 	const values: CompanionVariableValues = {
 		device_name: model.deviceName,
 		firmware: model.firmware,
+		identify: model.identify,
 	}
+	const inputs = model.shownInputs()
+	values.inputs = inputs.map((i) => i.id)
+	values.input_names = inputs.map((i) => i.name)
+	values.input_count = inputs.length
+	const connected = inputs.filter((i) => i.connected)
+	values.connected_inputs = connected.map((i) => i.id)
+	values.connected_input_names = connected.map((i) => i.name)
+	values.connected_input_count = connected.length
+	const sel = selectedInput(model, selected)
+	const selInput = inputs.find((i) => i.id === sel)
+	const selPlace = connected.findIndex((i) => i.id === sel)
+	const selSend = sel === null ? undefined : model.strip(sel)?.sends.get(MIXER_BUS)
+	values.selected_input = sel ?? ''
+	values.selected_input_name = selInput?.name ?? ''
+	values.selected_input_number = selPlace === -1 ? '' : selPlace + 1
+	values.selected_input_gain = selSend ? formatGain(selSend.faderGain) : ''
+	values.selected_input_connected = selInput?.connected ?? false
+	inputs.forEach((input, i) => {
+		values[`input_${i + 1}_id`] = input.id
+		values[`input_${i + 1}_name`] = input.name
+	})
 	for (const s of model.strips()) {
 		const send = s.sends.get(MIXER_BUS)
 		values[`strip_${s.id}_name`] = s.name
+		values[`strip_${s.id}_connected`] = s.connected
 		values[`strip_${s.id}_gain`] = send ? formatGain(send.faderGain) : ''
 		values[`strip_${s.id}_mute`] = send?.mute ?? false
 		values[`strip_${s.id}_solo`] = send?.solo ?? false
@@ -89,12 +132,15 @@ export function variableValues(model: AnubisModel): CompanionVariableValues {
 		values[`bus_${b.id}_dim`] = b.dim
 		values[`bus_${b.id}_mono`] = b.mono
 		if (b.hasTalk) values[`bus_${b.id}_talk`] = b.talking
+		if (b.hasCueToMonitors) values[`bus_${b.id}_mon_to_cue`] = b.monitorsToCue
 		if (b.hasSoundId) {
 			const profile = model.soundIdProfiles?.find((p) => p.id === b.soundId)
 			values[`bus_${b.id}_soundid`] = b.soundId === -1 ? '' : (profile?.name ?? String(b.soundId))
 			values[`bus_${b.id}_soundid_target`] = profile?.targetMode ?? ''
 		}
 	}
+	const cue = model.cueOnMonitors
+	values.cue_on_monitors = cue === null || cue === -1 ? '' : (model.bus(cue)?.name ?? String(cue))
 	const talk = model.talkInput
 	values.talk_input = talk === null ? '' : (model.strip(talk)?.name ?? String(talk))
 	values.talk_input_id = talk ?? ''

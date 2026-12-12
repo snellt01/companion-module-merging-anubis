@@ -4,6 +4,7 @@ import type ModuleInstance from '../main.js'
 import { AnubisModel } from '../model.js'
 import { applyChange, type JsonObject } from '../tree.js'
 import { variableValues } from '../variables.js'
+import { resolveStrip } from '../selection.js'
 import { fixtureState } from './fake-anubis.js'
 
 const MIX = '$._oem_ui_process_engine.music.mixer'
@@ -15,6 +16,7 @@ function feedbacks(changes: [string, JsonObject][] = []): Record<string, any> {
 	for (const [path, value] of changes) applyChange(tree, path, value)
 	const self = {
 		anubis: { model: new AnubisModel(tree) },
+		strip: (m: AnubisModel, s: unknown) => resolveStrip(m, null, Number(s)),
 		setFeedbackDefinitions: (f: Record<string, any>) => (defs = f),
 	} as unknown as ModuleInstance
 	UpdateFeedbacks(self)
@@ -97,5 +99,50 @@ describe('SoundID feedback and variables', () => {
 			bus_1_soundid_target: 'Flat',
 		})
 		expect(values).not.toHaveProperty('bus_7_soundid') // an effect bus
+	})
+})
+
+describe('C > M feedback and variable', () => {
+	const cue2OnMonitors: [string, JsonObject] = [`${MIX}.busses[?(@.id==0)][0]`, { cue_to_monitoring: 3 }]
+
+	it('shows which cue bus is on the monitors', () => {
+		expect(feedbacks().cue_to_monitors.callback({ options: { bus: 3 } })).toBe(false)
+		const on = feedbacks([cue2OnMonitors]).cue_to_monitors
+		expect(on.callback({ options: { bus: 3 } })).toBe(true)
+		expect(on.callback({ options: { bus: 4 } })).toBe(false)
+	})
+
+	it('names it in a variable, empty when none', () => {
+		const tree = fixtureState()
+		expect(variableValues(new AnubisModel(tree)).cue_on_monitors).toBe('')
+		applyChange(tree, ...cue2OnMonitors)
+		expect(variableValues(new AnubisModel(tree)).cue_on_monitors).toBe('CUE2')
+	})
+})
+
+describe('M > C, input disconnected and identify feedbacks', () => {
+	const BUS = (id: number) => `${MIX}.busses[?(@.id==${id})][0]`
+
+	it('shows M > C on a cue bus, and on any', () => {
+		expect(feedbacks().monitors_to_cue.callback({ options: { bus: 3 } })).toBe(false)
+		expect(feedbacks().monitors_to_cue_any.callback({ options: {} })).toBe(false)
+		const on = feedbacks([[BUS(3), { monitoring_to_cue: true }]])
+		expect(on.monitors_to_cue.callback({ options: { bus: 3 } })).toBe(true)
+		expect(on.monitors_to_cue.callback({ options: { bus: 4 } })).toBe(false)
+		expect(on.monitors_to_cue_any.callback({ options: {} })).toBe(true)
+	})
+
+	it("shows a strip whose input isn't connected", () => {
+		expect(feedbacks().strip_disconnected.callback({ options: { strip: 1001 } })).toBe(false)
+		const off = feedbacks([[`${MIX}.inputs[?(@.id==1001)][0]`, { connected: false, connection_state: 0 }]])
+		expect(off.strip_disconnected.callback({ options: { strip: 1001 } })).toBe(true)
+		expect(off.strip_disconnected.callback({ options: { strip: 1000 } })).toBe(false)
+		// A strip that isn't in the mixer isn't "disconnected"
+		expect(off.strip_disconnected.callback({ options: { strip: 4242 } })).toBe(false)
+	})
+
+	it('shows identify', () => {
+		expect(feedbacks().identify.callback({ options: {} })).toBe(false)
+		expect(feedbacks([['$.identity', { identify: true }]]).identify.callback({ options: {} })).toBe(true)
 	})
 })

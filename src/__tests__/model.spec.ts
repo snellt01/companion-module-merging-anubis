@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { busChoices, preampChoices, stripChoices } from '../feedbacks.js'
-import { AnubisModel, formatGain, TESTED_FIRMWARE } from '../model.js'
+import { AnubisModel, formatGain, pairName, TESTED_FIRMWARE } from '../model.js'
+import { resolveStrip, SELECTED_INPUT, selectedInput, stepInput } from '../selection.js'
 import { applyChange } from '../tree.js'
 import { variableDefinitions, variableValues } from '../variables.js'
 import { fixtureState } from './fake-anubis.js'
@@ -173,5 +174,107 @@ describe('variables', () => {
 		expect(values.strip_1000_bus3_pan).toBe(40)
 		expect(values.strip_1000_bus4_pan).toBe(0)
 		expect(values.strip_1000_pan).toBe(0)
+	})
+})
+
+describe('inputs as shown', () => {
+	it('lists the strips with a fader in on-screen order, a linked pair once, with short names', () => {
+		expect(model().shownInputs()).toEqual([
+			{ id: 1000, name: 'MIC 1', connected: true },
+			{ id: 1001, name: 'MIC 2', connected: true },
+			{ id: 1002, name: 'LINE 1/2', connected: true },
+			{ id: 1200, name: 'Stream', connected: true },
+			{ id: 1210, name: 'Stream 3', connected: true },
+		])
+	})
+
+	it('lists the connected inputs on their own, a pair connected when either side is', () => {
+		const INPUT = (id: number) => `$._oem_ui_process_engine.music.mixer.inputs[?(@.id==${id})][0]`
+		const tree = fixtureState()
+		applyChange(tree, INPUT(1001), { connected: false, connection_state: 0 })
+		applyChange(tree, INPUT(1003), { connected: false, connection_state: 0 }) // LINE 2 only
+		const values = variableValues(new AnubisModel(tree))
+		expect(values).toMatchObject({
+			connected_inputs: [1000, 1002, 1200, 1210],
+			connected_input_names: ['MIC 1', 'LINE 1/2', 'Stream', 'Stream 3'],
+			connected_input_count: 4,
+			input_count: 5,
+		})
+	})
+
+	it('shows them as variables, as lists and one by one', () => {
+		const values = variableValues(model())
+		expect(values).toMatchObject({
+			inputs: [1000, 1001, 1002, 1200, 1210],
+			input_names: ['MIC 1', 'MIC 2', 'LINE 1/2', 'Stream', 'Stream 3'],
+			input_count: 5,
+			input_3_id: 1002,
+			input_3_name: 'LINE 1/2',
+		})
+		expect(values).not.toHaveProperty('input_6_id')
+		expect(Object.keys(variableDefinitions(model())).filter((k) => /^input_\d+_/.test(k))).toHaveLength(10)
+	})
+
+	it('names a pair by what its strips share', () => {
+		expect(pairName('Mac-L', 'Mac-R')).toBe('Mac')
+		expect(pairName('AVIO L', 'AVIO R')).toBe('AVIO')
+		expect(pairName('LINE 1', 'LINE 2')).toBe('LINE 1/2')
+		expect(pairName('AES67-7', 'AES67-8')).toBe('AES67-7/8')
+		expect(pairName('AES67-10', 'AES67-11')).toBe('AES67-10/11')
+		expect(pairName('AES 9', 'AES 10')).toBe('AES 9/10')
+		expect(pairName('Kick', 'Snare')).toBe('Kick + Snare')
+		expect(pairName('MONITOR', 'MONITOR')).toBe('MONITOR + MONITOR')
+	})
+})
+
+describe('input connected', () => {
+	it('shows whether each strip’s input is connected', () => {
+		expect(variableValues(model()).strip_1001_connected).toBe(true)
+		const tree = fixtureState()
+		applyChange(tree, '$._oem_ui_process_engine.music.mixer.inputs[?(@.id==1001)][0]', { connected: false })
+		expect(variableValues(new AnubisModel(tree)).strip_1001_connected).toBe(false)
+	})
+})
+
+describe('selected input', () => {
+	const INPUT = (id: number) => `$._oem_ui_process_engine.music.mixer.inputs[?(@.id==${id})][0]`
+
+	it('steps through the connected inputs, wrapping round, and starts at the first', () => {
+		const m = model()
+		expect(selectedInput(m, null)).toBe(1000)
+		expect(stepInput(m, null, 'next')).toBe(1001)
+		expect(stepInput(m, 1000, 'previous')).toBe(1210)
+		expect(stepInput(m, 1210, 'next')).toBe(1000)
+		expect(stepInput(m, 1002, 'first')).toBe(1000)
+		expect(stepInput(m, 1002, 'last')).toBe(1210)
+	})
+
+	it('skips inputs that are not connected, and steps back in from one that was disconnected', () => {
+		const tree = fixtureState()
+		applyChange(tree, INPUT(1001), { connected: false, connection_state: 0 })
+		const m = new AnubisModel(tree)
+		expect(stepInput(m, 1000, 'next')).toBe(1002)
+		expect(selectedInput(m, 1001)).toBe(1001) // kept, shown greyed
+		expect(stepInput(m, 1001, 'next')).toBe(1000)
+		expect(stepInput(m, 1001, 'previous')).toBe(1210)
+		expect(variableValues(m, 1001)).toMatchObject({
+			selected_input: 1001,
+			selected_input_name: 'MIC 2',
+			selected_input_number: '',
+			selected_input_connected: false,
+		})
+	})
+
+	it('shows the selected input as variables', () => {
+		expect(variableValues(model(), 1200)).toMatchObject({
+			selected_input: 1200,
+			selected_input_name: 'Stream',
+			selected_input_number: 4,
+			selected_input_gain: '-16.5',
+			selected_input_connected: true,
+		})
+		expect(variableValues(model()).selected_input).toBe(1000)
+		expect(resolveStrip(model(), 1200, SELECTED_INPUT)).toBe(1200)
+		expect(resolveStrip(model(), 1200, 1001)).toBe(1001)
 	})
 })
