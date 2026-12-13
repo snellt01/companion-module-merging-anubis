@@ -66,6 +66,17 @@ export class FakeAnubis {
 		this.waiting?.()
 	}
 
+	/** Push a message on another channel (such as the meters), as the Anubis does */
+	pushOn(channel: string, path: string, value: Json): void {
+		this.queue.push({ channel, data: { path, value } })
+		this.waiting?.()
+	}
+
+	/** The channels clients subscribed to, in order */
+	subscriptions(): string[] {
+		return this.received.filter((m) => m.channel === '/meta/subscribe').map((m) => String(m.subscription))
+	}
+
 	/** Allow this publish on /service/ravenna/settings (any number of times) */
 	expect(path: string, value: Json): void {
 		this.expected.push(JSON.stringify({ path, value }))

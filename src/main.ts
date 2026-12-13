@@ -1,11 +1,13 @@
 import { InstanceBase, InstanceStatus, type SomeCompanionConfigField } from '@companion-module/base'
-import { GetConfigFields, type ModuleConfig } from './config.js'
-import { UpdateVariableDefinitions, variableValues, type VariablesSchema } from './variables.js'
+import { DEFAULT_PEAK_HOLD_S, GetConfigFields, type ModuleConfig } from './config.js'
+import { meterVariable, UpdateVariableDefinitions, variableValues, type VariablesSchema } from './variables.js'
 import { UpgradeScripts } from './upgrades.js'
 import { UpdateActions, type ActionsSchema } from './actions.js'
 import {
 	busChoices,
 	preampChoices,
+	snapChoices,
+	snapStripChoices,
 	soundIdChoices,
 	stripChoices,
 	UpdateFeedbacks,
@@ -17,6 +19,25 @@ import { TalkButtons } from './talkback.js'
 import { type AnubisModel, MUSIC_MISSION, TESTED_FIRMWARE } from './model.js'
 import type { Write } from './writes.js'
 import { resolveStrip, type SelectStep, stepInput } from './selection.js'
+import {
+	blockGainReduction,
+	channelReading,
+	type DynamicsBlock,
+	type IoMeters,
+	IO_METER_CHANNEL,
+	type LevelMeter,
+	MeterStore,
+	type MusicMeters,
+	parseIoMeters,
+	parseMusicMeters,
+	round1,
+	toDb,
+	levelValue,
+} from './meters.js'
+import type { Json } from './tree.js'
+
+/** Meters with no push for this long are blanked (the Anubis pushes 10 a second) */
+const METERS_STALE_MS = 2000
 
 export type ModuleSchema = {
 	config: ModuleConfig
@@ -38,6 +59,19 @@ export default class ModuleInstance extends InstanceBase<ModuleSchema> {
 	private firmwareWarned = ''
 	/** The input the ▲ / ▼ keys have selected (module only; null: the first connected) */
 	selected: number | null = null
+	/** Dynamics and de-esser stages metered for gain reduction (empty while the meters are off) */
+	grBlocks: DynamicsBlock[] = []
+	/** Level meters (empty while the meters are off) */
+	levelMeters: LevelMeter[] = []
+	/** Every meter's readings, for its value, peak and clip */
+	readonly meterStore = new MeterStore(DEFAULT_PEAK_HOLD_S * 1000)
+	/** Each strip's send gain (tenths of a dB) by bus, for post-fader meters; only buses it's shown on */
+	sendGains = new Map<number, Map<number, number>>()
+	/** Meter variables as last sent */
+	private meterLast = new Map<string, number | string | boolean>()
+	/** When the last meter push came, and the timer that clears meters gone quiet */
+	private lastMeterPush = 0
+	private meterWatch: ReturnType<typeof setInterval> | null = null
 
 	constructor(internal: unknown) {
 		super(internal)
@@ -54,6 +88,7 @@ export default class ModuleInstance extends InstanceBase<ModuleSchema> {
 	}
 	// When module gets deleted
 	async destroy(): Promise<void> {
+		this.stopMeterWatch()
 		await this.anubis?.stop()
 		this.anubis = null
 	}
@@ -142,22 +177,34 @@ export default class ModuleInstance extends InstanceBase<ModuleSchema> {
 
 	private connect(): void {
 		this.anubis = null
+		this.meterStore.holdMs = Math.max(0, Number(this.config.peakHold ?? DEFAULT_PEAK_HOLD_S)) * 1000
+		this.meterStore.clear()
+		this.meterLast.clear()
+		this.stopMeterWatch()
+		if (this.metersOn) {
+			this.lastMeterPush = Date.now()
+			this.meterWatch = setInterval(() => {
+				if (Date.now() - this.lastMeterPush > METERS_STALE_MS) this.clearMeters()
+			}, 1000)
+		}
 		const host = this.config.host?.trim()
 		if (!host) {
 			this.updateStatus(InstanceStatus.BadConfig, 'Set the Anubis IP address')
 			return
 		}
 		const anubis = new AnubisConnection(
-			{ url: `http://${host}` },
+			{ url: `http://${host}`, meters: this.metersOn, ioMeters: this.ioMetersOn },
 			{
 				log: (level, message) => this.log(level, message),
 				status: (status, message) => {
 					if (status === 'ok') this.updateStatus(InstanceStatus.Ok)
 					else if (status === 'connecting') this.updateStatus(InstanceStatus.Connecting)
 					else this.updateStatus(InstanceStatus.ConnectionFailure, message)
+					if (status !== 'ok') this.clearMeters()
 				},
 				loaded: (model) => this.loaded(model),
 				changed: (model) => this.changed(model),
+				meters: (channel, value) => this.meters(channel, value),
 			},
 		)
 		this.anubis = anubis
@@ -178,7 +225,103 @@ export default class ModuleInstance extends InstanceBase<ModuleSchema> {
 		this.changed(model)
 	}
 
+	get metersOn(): boolean {
+		return this.config.meters === true
+	}
+
+	get ioMetersOn(): boolean {
+		return this.metersOn && this.config.ioMeters === true
+	}
+
+	/** A meter push: record each reading, send the variables that changed, redraw the meter buttons */
+	private meters(channel: string, value: Json): void {
+		const now = Date.now()
+		this.lastMeterPush = now
+		let music: MusicMeters | null = null
+		let io: IoMeters | null = null
+		if (channel === IO_METER_CHANNEL) io = parseIoMeters(value)
+		else music = parseMusicMeters(value)
+		if (!music && !io) return
+		const recorded: string[] = []
+		if (music) {
+			for (const block of this.grBlocks) {
+				const gr = blockGainReduction(block, music)
+				if (gr === null) continue
+				this.meterStore.record(block.key, round1(gr), now)
+				recorded.push(block.key)
+			}
+		}
+		const levelKeys: string[] = []
+		for (const meter of this.levelMeters) {
+			for (const c of meter.channels) {
+				const reading = channelReading(c.source, music, io)
+				if (!reading) continue
+				this.meterStore.record(c.key, round1(toDb(reading.level)), now, reading.clip)
+				recorded.push(c.key)
+				levelKeys.push(c.key)
+			}
+		}
+		if (recorded.length === 0) return
+		const changedValues: VariablesSchema = {}
+		const send = (id: string, v: number | string | boolean | undefined) => {
+			if (v === undefined || this.meterLast.get(id) === v) return
+			this.meterLast.set(id, v)
+			changedValues[id] = v
+		}
+		const levels = new Set(levelKeys)
+		for (const key of recorded) {
+			// Levels show silence as "-∞"; gain reduction stays a number
+			const shown = levels.has(key) ? levelValue : (v: number | undefined) => v
+			send(meterVariable(key), shown(this.meterStore.current(key)))
+			send(meterVariable(key, 'peak'), shown(this.meterStore.peak(key, now)))
+		}
+		for (const key of levelKeys) send(meterVariable(key, 'clip'), this.meterStore.clipped(key, now))
+		if (Object.keys(changedValues).length > 0) this.setVariableValues(changedValues)
+		if (music) this.checkFeedbacks('gr_meter', 'level_meter', 'meter_clip')
+		else this.checkFeedbacks('level_meter', 'meter_clip')
+	}
+
+	/**
+	 * Blank every meter variable and bar: the connection is down or the
+	 * pushes stopped, and a frozen level would look live
+	 */
+	private clearMeters(): void {
+		if (this.meterLast.size === 0) return
+		const blank: VariablesSchema = {}
+		for (const id of this.meterLast.keys()) blank[id] = undefined
+		this.meterLast.clear()
+		this.meterStore.clear()
+		this.setVariableValues(blank)
+		this.checkFeedbacks('gr_meter', 'level_meter', 'meter_clip')
+	}
+
+	private stopMeterWatch(): void {
+		if (this.meterWatch) clearInterval(this.meterWatch)
+		this.meterWatch = null
+	}
+
+	/** Start every peak and clip hold again (the module's own; nothing is sent to the Anubis) */
+	resetMeterPeaks(): void {
+		this.meterStore.resetPeaks(Date.now())
+		this.checkFeedbacks('gr_meter', 'level_meter', 'meter_clip')
+	}
+
 	private changed(model: AnubisModel): void {
+		this.sendGains = new Map(
+			this.metersOn
+				? model
+						.strips()
+						.map((s) => [
+							s.id,
+							new Map([...s.sends.values()].filter((send) => send.visible).map((send) => [send.bus, send.gain])),
+						])
+				: [],
+		)
+		this.grBlocks = this.metersOn ? model.dynamicsBlocks() : []
+		this.levelMeters = this.metersOn ? model.levelMeters(this.ioMetersOn) : []
+		this.meterStore.retain(
+			new Set([...this.grBlocks.map((b) => b.key), ...this.levelMeters.flatMap((m) => m.channels.map((c) => c.key))]),
+		)
 		const key = JSON.stringify([
 			stripChoices(model),
 			busChoices(model),
@@ -194,6 +337,10 @@ export default class ModuleInstance extends InstanceBase<ModuleSchema> {
 			model.busses().map((b) => [b.id, b.monitors, b.panEditable, b.hasTalk, b.hasCueToMonitors, b.hasSoundId]),
 			soundIdChoices(model),
 			model.shownInputs().map((i) => [i.id, i.name]),
+			snapChoices(model),
+			snapStripChoices(model),
+			this.grBlocks.map((b) => [b.key, b.name, b.meterIds]),
+			this.levelMeters.map((m) => [m.key, m.name, m.channels.map((c) => [c.key, c.name])]),
 		])
 		if (key !== this.definitionsKey) {
 			this.definitionsKey = key
@@ -203,6 +350,7 @@ export default class ModuleInstance extends InstanceBase<ModuleSchema> {
 			this.updateVariableDefinitions()
 			// New definitions clear Companion's values: send them all again
 			this.lastValues.clear()
+			this.meterLast.clear()
 		}
 		const changedValues: VariablesSchema = {}
 		for (const [id, value] of Object.entries(variableValues(model, this.selected))) {

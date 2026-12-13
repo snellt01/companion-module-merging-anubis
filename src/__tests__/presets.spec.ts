@@ -7,18 +7,23 @@ import { UpdatePresets } from '../presets.js'
 import { resolveStrip, type SelectStep, stepInput } from '../selection.js'
 import { TalkButtons } from '../talkback.js'
 import { fixtureState } from './fake-anubis.js'
+import { MeterStore } from '../meters.js'
+import type { JsonObject } from '../tree.js'
 
 type Captured = { sections: { id: string; definitions: string[] }[]; presets: Record<string, any> }
 
 // A stand-in for the module instance, holding the fixture's state
-function build(): {
+function build(
+	state: JsonObject = fixtureState(),
+	meters = false,
+): {
 	captured: Captured
 	actions: Record<string, any>
 	feedbacks: Record<string, any>
 	writes: unknown[]
 	self: { selected: number | null }
 } {
-	const model = new AnubisModel(fixtureState())
+	const model = new AnubisModel(state)
 	const captured = {} as Captured
 	let actions: Record<string, any> = {}
 	let feedbacks: Record<string, any> = {}
@@ -31,6 +36,10 @@ function build(): {
 			self.selected = stepInput(model, self.selected, step) ?? self.selected
 		},
 		anubis: { model },
+		grBlocks: meters ? model.dynamicsBlocks() : [],
+		levelMeters: meters ? model.levelMeters(false) : [],
+		meterStore: new MeterStore(0),
+		resetMeterPeaks: () => undefined,
 		talkButtons: new TalkButtons(),
 		setPresetDefinitions: (sections: Captured['sections'], presets: Captured['presets']) => {
 			captured.sections = sections
@@ -140,4 +149,65 @@ describe('presets', () => {
 		await press('input_previous')
 		expect(self.selected).toBe(1210) // wrapped round to the last
 	})
+
+	it('offers no meter buttons while the meters are off', () => {
+		const { captured } = build(stateWithDynamics())
+		expect(captured.sections.some((s) => s.id === 'gain_reduction' || s.id.startsWith('meters_'))).toBe(false)
+	})
+
+	it('offers a gain-reduction bar for each strip and bus with dynamics on, when the meters are on', () => {
+		const { captured, feedbacks } = build(stateWithDynamics(), true)
+		expect(captured.sections.find((s) => s.id === 'gain_reduction')?.definitions).toEqual([
+			'gr_strip_1000_bar',
+			'gr_strip_1200_bar',
+			'gr_bus_8_bar',
+		])
+		const bar = captured.presets.gr_strip_1000_bar
+		expect(bar.style.text).toBe('MIC 1\nGR $(anubis:gr_strip_1000)\npk $(anubis:gr_strip_1000_peak)')
+		expect(bar.feedbacks).toEqual([
+			{
+				feedbackId: 'gr_meter',
+				options: { block: 'gr_strip_1000', range: 20, position: 'right', width: 8, ownHold: false, hold: 2 },
+			},
+		])
+		const choices = feedbacks.gr_meter.options[0].choices.map((c: { id: string }) => c.id)
+		expect(choices).toEqual(['gr_strip_1000', 'gr_strip_1200', 'gr_bus_8'])
+		expect(captured.presets.gr_strip_1000_gauge).toBeUndefined()
+	})
+
+	it('offers a level button for each strip and bus, and a peak reset, when the meters are on', () => {
+		const { captured, actions, feedbacks } = build(fixtureState(), true)
+		const strips = captured.sections.find((s) => s.id === 'meters_strip')?.definitions
+		expect(strips?.slice(0, 4)).toEqual([
+			'meter_reset_peaks',
+			'level_strip_1000',
+			'level_strip_1001',
+			'level_strip_1002',
+		])
+		expect(captured.sections.find((s) => s.id === 'meters_bus')?.definitions[0]).toBe('level_bus_0')
+		const pair = captured.presets.level_strip_1002
+		expect(pair.style.text).toBe('LINE 1/2\n$(anubis:level_strip_1002_peak)\n$(anubis:level_strip_1003_peak)')
+		expect(pair.style.alignment).toBe('center:top')
+		expect(pair.feedbacks[0].feedbackId).toBe('level_meter')
+		expect(pair.feedbacks[0].options).toMatchObject({ position: 'right', width: 8 })
+		expect(pair.feedbacks[1]).toMatchObject({ feedbackId: 'meter_clip', options: { meter: 'strip_1002' } })
+		expect(pair.feedbacks[1].style).toEqual({ color: 0xcc0000 })
+		expect(pair.steps[0].down).toEqual([{ actionId: 'meter_reset_peaks', options: {} }])
+		expect(actions.meter_reset_peaks).toBeDefined()
+		for (const id of strips ?? []) {
+			for (const f of captured.presets[id].feedbacks) expect(feedbacks[f.feedbackId]).toBeDefined()
+		}
+	})
 })
+
+/** The fixture with dynamics on for MIC 1, the Stream pair and the DYNAMICS bus */
+function stateWithDynamics(): JsonObject {
+	const state = fixtureState()
+	const mixer = ((state._oem_ui_process_engine as JsonObject).music as JsonObject).mixer as JsonObject
+	for (const input of mixer.inputs as JsonObject[]) {
+		if (input.id === 1000) input.dynamics = { enabled: true, gain: 27 }
+		if (input.id === 1200 || input.id === 1201) input.dynamics = { enabled: true, gain: 0 }
+	}
+	for (const bus of mixer.busses as JsonObject[]) if (bus.id === 8) bus.dynamics = { enabled: true, gain: 0 }
+	return state
+}

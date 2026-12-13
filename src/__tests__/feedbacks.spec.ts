@@ -6,6 +6,7 @@ import { applyChange, type JsonObject } from '../tree.js'
 import { variableValues } from '../variables.js'
 import { resolveStrip } from '../selection.js'
 import { fixtureState } from './fake-anubis.js'
+import { drawLevelTile, MeterStore } from '../meters.js'
 
 const MIX = '$._oem_ui_process_engine.music.mixer'
 
@@ -16,6 +17,9 @@ function feedbacks(changes: [string, JsonObject][] = []): Record<string, any> {
 	for (const [path, value] of changes) applyChange(tree, path, value)
 	const self = {
 		anubis: { model: new AnubisModel(tree) },
+		grBlocks: [],
+		levelMeters: [],
+		meterStore: new MeterStore(0),
 		strip: (m: AnubisModel, s: unknown) => resolveStrip(m, null, Number(s)),
 		setFeedbackDefinitions: (f: Record<string, any>) => (defs = f),
 	} as unknown as ModuleInstance
@@ -144,5 +148,128 @@ describe('M > C, input disconnected and identify feedbacks', () => {
 	it('shows identify', () => {
 		expect(feedbacks().identify.callback({ options: {} })).toBe(false)
 		expect(feedbacks([['$.identity', { identify: true }]]).identify.callback({ options: {} })).toBe(true)
+	})
+})
+
+describe('meter feedbacks', () => {
+	const build = () => {
+		let defs: Record<string, any> = {}
+		const model = new AnubisModel(fixtureState())
+		const meterStore = new MeterStore(2000)
+		const self = {
+			anubis: { model },
+			grBlocks: [
+				{
+					key: 'gr_strip_1000',
+					kind: 'strip',
+					stage: 'dynamics',
+					id: 1000,
+					name: 'MIC 1',
+					meterIds: [1000],
+					makeup: 0,
+				},
+			],
+			levelMeters: model.levelMeters(false),
+			// MIC 1's sends: −20 dB on MIXER, 0 dB on bus 3
+			sendGains: new Map([
+				[
+					1000,
+					new Map([
+						[0, -200],
+						[3, 0],
+					]),
+				],
+			]),
+			meterStore,
+			strip: (m: AnubisModel, s: unknown) => resolveStrip(m, null, Number(s)),
+			setFeedbackDefinitions: (f: Record<string, any>) => (defs = f),
+		} as unknown as ModuleInstance
+		UpdateFeedbacks(self)
+		return { defs, meterStore }
+	}
+	const image = { width: 72, height: 72 }
+	const hold = { ownHold: false, hold: 2 }
+
+	it('draw nothing before any meter push', () => {
+		const { defs } = build()
+		expect(
+			defs.gr_meter.callback({ options: { block: 'gr_strip_1000', range: 20, width: 20, ...hold }, image }),
+		).toEqual({})
+		expect(
+			defs.level_meter.callback({ options: { meter: 'strip_1000', range: 60, width: 20, ...hold }, image }),
+		).toEqual({})
+	})
+
+	it('draw a gain-reduction bar down the right of the button', () => {
+		const { defs, meterStore } = build()
+		meterStore.record('gr_strip_1000', 6, Date.now())
+		const result = defs.gr_meter.callback({ options: { block: 'gr_strip_1000', range: 20, width: 20, ...hold }, image })
+		expect(result.imageBufferPosition).toEqual({ x: 58, y: 0, width: 14, height: 72 })
+		expect(result.imageBufferEncoding).toEqual({ pixelFormat: 'RGBA' })
+		expect(Buffer.from(result.imageBuffer, 'base64').length).toBe(14 * 72 * 4)
+	})
+
+	it('draw gain reduction beside the level bars when the strip has dynamics on', () => {
+		const { defs, meterStore } = build()
+		const now = Date.now()
+		meterStore.record('level_strip_1000', -20, now)
+		meterStore.record('gr_strip_1000', 6, now)
+		const options = { meter: 'strip_1000', range: 60, width: 10, withGr: true, grRange: 20, ...hold }
+		// 10% of 72 is 7 px of level (one channel), so 7 px of GR and a 1 px gap to its left
+		const right = defs.level_meter.callback({ options, image })
+		expect(right.imageBufferPosition).toEqual({ x: 57, y: 0, width: 15, height: 72 })
+		const bottom = defs.level_meter.callback({ options: { ...options, position: 'bottom' }, image })
+		expect(bottom.imageBufferPosition).toEqual({ x: 0, y: 57, width: 72, height: 15 })
+		// Without the option, or for a strip with no dynamics, only the levels
+		expect(defs.level_meter.callback({ options: { ...options, withGr: false }, image }).imageBufferPosition).toEqual({
+			x: 65,
+			y: 0,
+			width: 7,
+			height: 72,
+		})
+		meterStore.record('level_strip_1002', -20, now)
+		expect(
+			defs.level_meter.callback({ options: { ...options, meter: 'strip_1002' }, image }).imageBufferPosition.width,
+		).toBe(7)
+	})
+
+	it('draw a strip post-fader on a chosen bus, as the Anubis’s web UI works it out', () => {
+		const { defs, meterStore } = build()
+		const now = Date.now()
+		meterStore.record('level_strip_1000', -20, now)
+		const options = { meter: 'strip_1000', range: 60, width: 10, withGr: false, grRange: 20, ...hold }
+		const bars = (level: number) =>
+			drawLevelTile(7, 72, [{ level, peak: level, clip: false }], [], { range: 60, grRange: 20, grWidth: 0 })
+		const draw = (more: object) => defs.level_meter.callback({ options: { ...options, ...more }, image }).imageBuffer
+		expect(draw({ pickoff: 'pre', bus: 0 })).toBe(bars(-20))
+		expect(draw({ pickoff: 'post', bus: 0 })).toBe(bars(-40)) // −20 in, fader −20
+		expect(draw({ pickoff: 'post', bus: 3 })).toBe(bars(-20)) // fader at 0 dB
+		expect(draw({ pickoff: 'post', bus: 5 })).toBe(bars(-100)) // not on that bus: off
+	})
+
+	it('draw a level bar for each side of a pair', () => {
+		const { defs, meterStore } = build()
+		meterStore.record('level_strip_1002', -20, Date.now())
+		const result = defs.level_meter.callback({ options: { meter: 'strip_1002', range: 60, width: 20, ...hold }, image })
+		expect(result.imageBufferPosition).toEqual({ x: 58, y: 0, width: 14, height: 72 })
+		const bottom = defs.level_meter.callback({
+			options: { meter: 'strip_1002', range: 60, position: 'bottom', width: 20, ...hold },
+			image,
+		})
+		expect(bottom.imageBufferPosition).toEqual({ x: 0, y: 58, width: 72, height: 14 })
+		expect(Buffer.from(bottom.imageBuffer, 'base64').length).toBe(72 * 14 * 4)
+		const choices = defs.level_meter.options[0].choices.map((c: { id: string }) => c.id)
+		expect(choices).toContain('strip_1002')
+		expect(choices).toContain('bus_0')
+	})
+
+	it('show a clip for the hold time, the connection’s or their own', () => {
+		const { defs, meterStore } = build()
+		const now = Date.now()
+		meterStore.record('level_bus_0_r', -0.1, now - 5000, true)
+		meterStore.record('level_bus_0_r', -20, now)
+		expect(defs.meter_clip.callback({ options: { meter: 'bus_0', ...hold } })).toBe(false)
+		expect(defs.meter_clip.callback({ options: { meter: 'bus_0', ownHold: true, hold: 10 } })).toBe(true)
+		expect(defs.meter_clip.callback({ options: { meter: 'bus_9', ...hold } })).toBe(false)
 	})
 })

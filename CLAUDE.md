@@ -21,7 +21,8 @@ it isn't designed to. In practice:
   setter, ever, not even behind an option.
 - Never send `/service/ravenna/commands` (`update`, `save`, `restart`,
   `reboot`, `shutdown`, `reset_to_factory`), anything under
-  `/commands/`, `$.actions.*` other than any the user approves later,
+  `/commands/`, `$.actions.*` other than any the user approves (approved:
+  `recall_from_subset` onto a channel, 2026-12-12),
   `delete_*` / `clear_*`, or network, PTP, NMOS, session or identity
   settings (except `identify`).
 - Send nothing on connect. Subscribe, then read the state with
@@ -42,8 +43,47 @@ it isn't designed to. In practice:
 - **No read-only mode on untested firmware**: log a warning instead.
   Tested firmware: `2.0.0-RL-26Q2-20260605.2+9abce1f5`.
 - **Faders go to +6 dB** (60), the Anubis's own maximum.
-- **No level metering**: don't subscribe to `/ravenna/meter` or add
-  meter variables or feedbacks.
+- **Meters: all of them, opt-in** (user, 2026-12-13; gain reduction only
+  from 2026-12-12, no metering before). "Mixer meters", **off by
+  default**, subscribes to `/ravenna/monitoring_meters`: levels and clips
+  (`ov_clips` bit 2, as the web UI) of shown strips and buses, gain
+  reduction of dynamics and de-essers in use. "Analogue I/O meters", also
+  off, adds `/ravenna/meter` for the analogue inputs and outputs (router
+  module types 151 / 150, not `io_hidden`). Real values to 0.1 dB. Peak
+  hold: the connection's (0–60 s) for variables, or each feedback's own;
+  the module keeps a minute of readings per meter for that. Peak reset is
+  the module's own; never send the Anubis's `meter_reset_all_holds`.
+  Each subscription costs the Anubis CPU (every meter to every client, 10
+  a second), hence opt-in. De-esser GR only with `deesser_authorized`,
+  like the web UI and the snap list. Meters go blank (variables
+  undefined, no bar) when pushes stop for 2 s or the connection fails:
+  never a frozen level that looks live. Kept as built (user,
+  2026-12-13): bar ranges 60 dB (levels) and 20 dB (GR), a clip shows for
+  the peak hold (no latch), variables update at the Anubis's 10 a second. Silence shows as `-∞`
+  in level variables (a string; GR stays a number).
+- **Meter display: bars the module draws** (advanced feedbacks
+  `gr_meter`, `level_meter`; user, 2026-12-13, over Companion's gauge,
+  which was removed). Gain reduction is solid red. The presets put a
+  narrow bar (8% of the button) up the right side, leaving the text the
+  rest: a simple button's text spans its whole width. On a layered
+  button (Companion 5 makes every button layered, presets included) the
+  bar shows only in an image element the feedback's style override points
+  at (`base64Image` = `imageBuffers`); a preset gets one automatically.
+  `level_meter` draws the strip's or bus's GR stages beside its levels
+  (`withGr`, default on; user, 2026-12-13), in the same image, one
+  channel's width each. Post-fader (`pickoff: 'post'`, strips only; user,
+  2026-12-13) is computed exactly as the web UI does (`UpdateMeters`):
+  level + `sends[bus].gain / 10`, off at or below −72 dB, nothing else;
+  bars only, no variables (strips × buses would be hundreds).
+- **Set and step actions stay separate, with their names** (user,
+  2026-12-13): `strip_fader` / `strip_fader_step` ("Strip: fader up or
+  down"), `bus_master` / `bus_master_step`, `preamp_gain` /
+  `preamp_gain_step`, and pan likewise. A rename and a merge were both
+  considered and turned down.
+- **Feedbacks show only what the Anubis's state holds** (user,
+  2026-12-12): no feedback built from the module's own memory of what it
+  sent. So snap recall has no "snap loaded" feedback: the unit keeps no
+  record of which snap a channel last had.
 
 ## The Anubis's API
 
@@ -93,6 +133,14 @@ yarn`). Module API `@companion-module/base` 2.1, runtime `node26`.
 
 CI: Node CI (build, lint, tests) and Bitfocus's module check run on
 every push. The repo is public: nothing site-specific in any commit.
+
+**Versions** (user, 2026-12-13): semantic versioning, 0.x until it's
+submitted to Bitfocus. Set the version only in `package.json`
+(packaging copies it into the manifest; the manifest's `0.0.0` is a
+placeholder). A commit that adds features bumps the minor, one that only
+fixes bumps the patch, in that same commit, and that commit is tagged
+`vX.Y.Z` (annotated) and the tag pushed with it. Docs-only commits don't
+bump. The first: `0.2.0` (metering and snap recall).
 
 Release (only if the user decides to): Bitfocus creates
 `bitfocus/companion-module-merging-anubis` on request, tag `vX.Y.Z`,

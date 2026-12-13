@@ -15,6 +15,10 @@ import {
 	MODE_CAPABILITIES,
 	type Preamp,
 	type Send,
+	SNAP_CATEGORIES,
+	SNAP_CATEGORY_NAMES,
+	SNAP_SLOTS,
+	type SnapCategory,
 	type Strip,
 } from './model.js'
 import type { Json, JsonObject } from './tree.js'
@@ -118,8 +122,25 @@ const ALLOWED: { path: RegExp; fields: Record<string, FieldCheck> }[] = [
 	},
 ]
 
+export const RECALL_SNAP_PATH = '$.actions.recall_from_subset'
+const SNAP_TARGET = /^\$\._oem_ui_process_engine\.music\.mixer\.inputs\[\?\(@\.id==\d+\)\]\[0\]\.(eq|dynamics|deesser)$/
+
+/**
+ * The one action the module may send: a snap recall onto a channel,
+ * exactly `{category, id, path}` with the path's block matching the category
+ */
+function isAllowedRecall(value: JsonObject): boolean {
+	const keys = Object.keys(value).sort()
+	if (keys.join() !== 'category,id,path') return false
+	const { category, id, path } = value
+	if (typeof category !== 'string' || !(SNAP_CATEGORIES as readonly string[]).includes(category)) return false
+	if (!isIntIn(0, SNAP_SLOTS - 1)(id)) return false
+	return typeof path === 'string' && SNAP_TARGET.exec(path)?.[1] === category
+}
+
 /** True when a message is one of the fixed list's */
 export function isAllowedWrite(data: { path: string; value: JsonObject }): boolean {
+	if (data.path === RECALL_SNAP_PATH) return isAllowedRecall(data.value)
 	const keys = Object.keys(data.value)
 	if (keys.length !== 1) return false
 	const field = keys[0]
@@ -729,4 +750,46 @@ export function preampLowCut(model: AnubisModel, inputId: number, set: OnOff): W
 		preampWrite(p, 'lowCut', true, 'low cut on', (now) => now.lowCut),
 		preampWrite(p, 'lowCut_freq', freq, `low cut at ${freq} Hz`, (now) => now.lowCutFreq === freq),
 	]
+}
+
+/**
+ * Recall a snap (subset) onto a channel, as choosing it in the snap list of
+ * a channel's EQ, dynamics or de-esser section does: one
+ * `recall_from_subset` naming the channel's input block. Only music and DAW
+ * input strips, a linked pair by its first strip (the Anubis applies it to
+ * both sides); only a stored snap, of a category the channel's section
+ * shows (the de-esser needs its licence). The recall also sets the block's
+ * on/off as the snap holds it. The Anubis keeps no record of which snap a
+ * channel last had, so nothing in its state confirms the recall: its
+ * acknowledgement is the check.
+ */
+export function recallSnap(model: AnubisModel, stripId: number, category: SnapCategory, snapId: number): Write {
+	id(stripId, 'strip')
+	id(snapId, 'snap')
+	if (!(SNAP_CATEGORIES as readonly string[]).includes(category)) {
+		throw new WriteRefused(`${String(category)} isn't a snap type for a channel`)
+	}
+	const kind = SNAP_CATEGORY_NAMES[category]
+	if (!model.snapCategories().includes(category)) {
+		throw new WriteRefused(`${kind} snaps aren't offered on this Anubis (no ${kind.toLowerCase()} licence)`)
+	}
+	const strip = model.strip(stripId)
+	if (!strip) throw new WriteRefused(`There is no strip ${stripId} in the mixer`)
+	if (!model.snapStrips().some((s) => s.id === stripId)) {
+		throw new WriteRefused(
+			strip.collapsedLink && !strip.isPairLeader
+				? `Strip ${stripId} (${strip.name}) is the hidden half of a linked pair`
+				: `${strip.name} has no snaps (only music and DAW inputs; strip type ${strip.type})`,
+		)
+	}
+	if (!model.inputHas(stripId, category)) throw new WriteRefused(`${strip.name} has no ${kind} in the state`)
+	const snap = model.snap(category, snapId)
+	if (!snap) throw new WriteRefused(`${kind} snap ${snapId} is empty or isn't on the Anubis`)
+	return {
+		description: `Recall ${kind} snap ${snap.name || snapId} onto ${strip.name}${strip.partnerId === null ? '' : ' (linked pair)'}`,
+		control: `strip ${stripId} ${category} snap`,
+		path: RECALL_SNAP_PATH,
+		value: { category, id: snapId, path: `${MIXER_PATH}.inputs[?(@.id==${stripId})][0].${category}` },
+		confirmed: () => true,
+	}
 }

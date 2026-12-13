@@ -1,7 +1,24 @@
 import type { CompanionFeedbackDefinitions, DropdownChoice } from '@companion-module/base'
 import type ModuleInstance from './main.js'
-import { type AnubisModel, INPUT_MODES, type Preamp, stripLabel } from './model.js'
+import {
+	type AnubisModel,
+	INPUT_MODES,
+	type Preamp,
+	SNAP_CATEGORIES,
+	SNAP_CATEGORY_NAMES,
+	type SnapCategory,
+	stripLabel,
+} from './model.js'
 import { SELECTED_INPUT } from './selection.js'
+import {
+	drawGrBar,
+	drawLevelTile,
+	postFaderDb,
+	type DynamicsBlock,
+	FLOOR_DB,
+	type LevelMeter,
+	MAX_HOLD_S,
+} from './meters.js'
 
 type StripOptions = { strip: number; bus: number }
 type BusOptions = { bus: number }
@@ -27,6 +44,91 @@ export type FeedbacksSchema = {
 	monitors_to_cue_any: { type: 'boolean'; options: Record<string, never> }
 	strip_disconnected: { type: 'boolean'; options: { strip: number } }
 	identify: { type: 'boolean'; options: Record<string, never> }
+	gr_meter: { type: 'advanced'; options: { block: string; range: number } & BarOptions & HoldOptions }
+	level_meter: {
+		type: 'advanced'
+		options: {
+			meter: string
+			range: number
+			withGr: boolean
+			grRange: number
+			pickoff: 'pre' | 'post'
+			bus: number
+		} & BarOptions &
+			HoldOptions
+	}
+	meter_clip: { type: 'boolean'; options: { meter: string } & HoldOptions }
+}
+
+/** Where a meter bar goes: up the right side, or along the bottom; its size is a percentage of the button */
+type BarOptions = { position: 'right' | 'bottom'; width: number }
+
+const POSITION_OPTION = {
+	type: 'dropdown' as const,
+	id: 'position' as const,
+	label: 'Bar position',
+	choices: [
+		{ id: 'right' as const, label: 'Up the right side' },
+		{ id: 'bottom' as const, label: 'Along the bottom' },
+	],
+	default: 'right' as const,
+}
+
+const SIZE_OPTION = {
+	type: 'number' as const,
+	id: 'width' as const,
+	label: 'Bar size (% of the button)',
+	default: 8,
+	min: 2,
+	max: 100,
+	step: 1,
+}
+
+/** The bar's size and place on the button, from its options */
+export function placeBar(
+	image: { width: number; height: number },
+	options: { position?: unknown; width?: unknown },
+): {
+	width: number
+	height: number
+	horizontal: boolean
+	position: { x: number; y: number; width: number; height: number }
+} {
+	const { width, height } = image
+	const share = Number(options.width) / 100
+	if (options.position === 'bottom') {
+		const size = Math.max(1, Math.round(height * share))
+		return { width, height: size, horizontal: true, position: { x: 0, y: height - size, width, height: size } }
+	}
+	const size = Math.max(1, Math.round(width * share))
+	return { width: size, height, horizontal: false, position: { x: width - size, y: 0, width: size, height } }
+}
+
+/** A meter feedback's own peak hold, instead of the connection's */
+type HoldOptions = { ownHold: boolean; hold: number }
+
+const HOLD_OPTIONS = [
+	{
+		type: 'checkbox' as const,
+		id: 'ownHold' as const,
+		label: 'Own peak hold (instead of the connection’s)',
+		default: false,
+	},
+	{
+		type: 'number' as const,
+		id: 'hold' as const,
+		label: 'Peak hold (seconds; 0: none)',
+		default: 2,
+		min: 0,
+		max: MAX_HOLD_S,
+		step: 0.5,
+		isVisibleExpression: '$(options:ownHold)',
+	},
+]
+
+/** The hold a meter feedback asks for: undefined means the connection's */
+function holdMs(options: { ownHold?: unknown; hold?: unknown }): number | undefined {
+	return options.ownHold === true ? Math.max(0, Number(options.hold) || 0) * 1000 : undefined
 }
 
 type PreampSetting = 'phantom' | 'pad' | 'lift' | 'phase' | 'lowCut' | 'cut' | 'lock'
@@ -62,11 +164,52 @@ export function busChoices(model: AnubisModel | null): DropdownChoice<number>[] 
 	return model ? model.busses().map((b) => ({ id: b.id, label: b.name })) : []
 }
 
+/** A gain-reduction meter's label in lists: "VOX", "VOX (de-esser)", "DYNAMICS (bus)" */
+export function grLabel(block: DynamicsBlock): string {
+	if (block.stage === 'deesser') return `${block.name} (de-esser)`
+	return block.kind === 'bus' ? `${block.name} (bus)` : block.name
+}
+
+/** A level meter's label in lists: "VOX", "MIXER (bus)", "Combo 1/2 in" */
+export function levelLabel(meter: LevelMeter): string {
+	return meter.kind === 'bus' ? `${meter.name} (bus)` : meter.name
+}
+
+function levelChoices(self: ModuleInstance): DropdownChoice<string>[] {
+	return self.levelMeters.map((m) => ({ id: m.key, label: levelLabel(m) }))
+}
+
 /** For feedbacks: SoundID on with any profile */
 export const ANY_PROFILE = -2
 
 export function soundIdChoices(model: AnubisModel | null): DropdownChoice<number>[] {
 	return (model?.soundIdProfiles ?? []).map((p) => ({ id: p.id, label: p.name }))
+}
+
+/**
+ * Stored snaps for a list, as "<category>:<slot>" ("eq:6"), labelled with
+ * their type and name. Factory snaps are marked; a snap without a name shows
+ * its slot id.
+ */
+export function snapChoices(model: AnubisModel | null): DropdownChoice<string>[] {
+	return (model?.snaps() ?? []).map((s) => ({
+		id: `${s.category}:${s.id}`,
+		label: `${SNAP_CATEGORY_NAMES[s.category]}: ${s.name || `unnamed, slot ${s.id}`}${s.readOnly ? ' (factory)' : ''}`,
+	}))
+}
+
+/** A snap list entry back to its type and slot; null when it isn't one */
+export function parseSnapChoice(choice: string): { category: SnapCategory; id: number } | null {
+	const match = /^([a-z]+):(\d+)$/.exec(choice)
+	if (!match || !(SNAP_CATEGORIES as readonly string[]).includes(match[1])) return null
+	return { category: match[1] as SnapCategory, id: Number(match[2]) }
+}
+
+/** Channels a snap can be recalled onto: a linked pair shown as one strip is one entry */
+export function snapStripChoices(model: AnubisModel | null): DropdownChoice<number>[] {
+	if (!model) return []
+	const strips = model.strips()
+	return model.snapStrips().map((s) => ({ id: s.id, label: stripLabel(s, strips) }))
 }
 
 export function preampChoices(model: AnubisModel | null): DropdownChoice<number>[] {
@@ -315,6 +458,169 @@ export function UpdateFeedbacks(self: ModuleInstance): void {
 			defaultStyle: { bgcolor: BLUE, color: WHITE },
 			options: [],
 			callback: () => model()?.identify ?? false,
+		},
+		gr_meter: {
+			type: 'advanced',
+			name: 'Meters: gain-reduction bar',
+			description:
+				"Draws a strip's or bus's dynamics (or a strip's de-esser) gain reduction as a bar down the right of the button " +
+				'(or leftwards along the bottom), ' +
+				'with a white peak-hold line (needs "Mixer meters" on in the connection)',
+			affectedProperties: ['imageBuffer'],
+			options: [
+				{
+					type: 'dropdown',
+					id: 'block',
+					label: 'Strip or bus',
+					choices: self.grBlocks.map((b) => ({ id: b.key, label: grLabel(b) })),
+					default: self.grBlocks[0]?.key ?? '',
+					allowCustom: true,
+				},
+				{ type: 'number', id: 'range', label: 'Bar range (dB)', default: 20, min: 3, max: 60, step: 1 },
+				POSITION_OPTION,
+				SIZE_OPTION,
+				...HOLD_OPTIONS,
+			],
+			callback: (fb) => {
+				const key = String(fb.options.block)
+				const gr = self.meterStore.current(key)
+				const peak = self.meterStore.peak(key, Date.now(), holdMs(fb.options))
+				if (gr === undefined || peak === undefined || !fb.image) return {}
+				const at = placeBar(fb.image, fb.options)
+				return {
+					imageBuffer: drawGrBar(at.width, at.height, { gr, peak }, { range: Number(fb.options.range), ...at }),
+					imageBufferEncoding: { pixelFormat: 'RGBA' },
+					imageBufferPosition: at.position,
+				}
+			},
+		},
+		level_meter: {
+			type: 'advanced',
+			name: 'Meters: level bar',
+			description:
+				'Draws a strip’s, bus’s or analogue connector’s level (each side of a pair) as bars up the right of the button ' +
+				'(or along the bottom): green, yellow above −18 dBFS, red above −6, a white peak-hold line, and red at the far ' +
+				'end while a clip is held ' +
+				'(needs "Mixer meters" on in the connection, and "Analogue I/O meters" for the connectors)',
+			affectedProperties: ['imageBuffer'],
+			options: [
+				{
+					type: 'dropdown',
+					id: 'meter',
+					label: 'Strip, bus or connector',
+					choices: levelChoices(self),
+					default: self.levelMeters[0]?.key ?? '',
+					allowCustom: true,
+				},
+				{
+					type: 'dropdown',
+					id: 'pickoff',
+					label: 'Strip level',
+					choices: [
+						{ id: 'pre', label: 'Pre-fader (measured: the strip’s input)' },
+						{ id: 'post', label: 'Post-fader (input + its fader on a bus, as the Anubis’s web UI shows it)' },
+					],
+					default: 'pre',
+				},
+				{
+					type: 'dropdown',
+					id: 'bus',
+					label: 'Fader on bus',
+					choices: busChoices(model()),
+					default: 0,
+					allowCustom: true,
+					isVisibleExpression: "$(options:pickoff) == 'post'",
+				},
+				{ type: 'number', id: 'range', label: 'Bar range (dB below 0 dBFS)', default: 60, min: 12, max: 96, step: 1 },
+				POSITION_OPTION,
+				SIZE_OPTION,
+				{
+					type: 'checkbox',
+					id: 'withGr',
+					label: 'Gain reduction beside it (its dynamics and de-esser, when on)',
+					default: true,
+				},
+				{
+					type: 'number',
+					id: 'grRange',
+					label: 'Gain-reduction range (dB)',
+					default: 20,
+					min: 3,
+					max: 60,
+					step: 1,
+					isVisibleExpression: '$(options:withGr)',
+				},
+				...HOLD_OPTIONS,
+			],
+			callback: (fb) => {
+				const meter = self.levelMeters.find((m) => m.key === String(fb.options.meter))
+				if (!meter || !fb.image) return {}
+				const now = Date.now()
+				const hold = holdMs(fb.options)
+				// Post-fader (strips only): each side's level plus its own send gain on the bus
+				const bus = Number(fb.options.bus)
+				const post = fb.options.pickoff === 'post' && meter.kind === 'strip'
+				const shown = (c: LevelMeter['channels'][number], db: number) => {
+					if (!post || c.source.from !== 'strip') return db
+					return postFaderDb(db, self.sendGains.get(c.source.id)?.get(bus))
+				}
+				const bars = meter.channels.map((c) => ({
+					level: shown(c, self.meterStore.current(c.key) ?? FLOOR_DB),
+					peak: shown(c, self.meterStore.peak(c.key, now, hold) ?? FLOOR_DB),
+					clip: self.meterStore.clipped(c.key, now, hold),
+				}))
+				if (meter.channels.every((c) => self.meterStore.current(c.key) === undefined)) return {}
+				// The strip's or bus's GR stages (gr_strip_<id>, deesser_strip_<id>, gr_bus_<id>), drawn beside the levels
+				const blocks = fb.options.withGr === true ? self.grBlocks.filter((b) => b.key.endsWith(`_${meter.key}`)) : []
+				const gr = blocks.map((b) => ({
+					gr: self.meterStore.current(b.key) ?? 0,
+					peak: self.meterStore.peak(b.key, now, hold) ?? 0,
+				}))
+				const at = placeBar(fb.image, fb.options)
+				// The GR bars widen the image: a level channel's width each, and a gap
+				const across = at.horizontal ? at.height : at.width
+				const grWidth = gr.length * Math.max(1, Math.round(across / meter.channels.length))
+				if (gr.length > 0) {
+					const extra = grWidth + 1
+					if (at.horizontal) {
+						at.height += extra
+						at.position = { ...at.position, y: at.position.y - extra, height: at.height }
+					} else {
+						at.width += extra
+						at.position = { ...at.position, x: at.position.x - extra, width: at.width }
+					}
+				}
+				const style = { range: Number(fb.options.range), grRange: Number(fb.options.grRange) || 20, grWidth, ...at }
+				return {
+					imageBuffer: drawLevelTile(at.width, at.height, bars, gr, style),
+					imageBufferEncoding: { pixelFormat: 'RGBA' },
+					imageBufferPosition: at.position,
+				}
+			},
+		},
+		meter_clip: {
+			type: 'boolean',
+			name: 'Meters: clipped',
+			description:
+				'A strip, bus or analogue connector clipped (either side of a pair) within the peak hold ' +
+				'(needs "Mixer meters" on in the connection)',
+			defaultStyle: { color: RED },
+			options: [
+				{
+					type: 'dropdown',
+					id: 'meter',
+					label: 'Strip, bus or connector',
+					choices: levelChoices(self),
+					default: self.levelMeters[0]?.key ?? '',
+					allowCustom: true,
+				},
+				...HOLD_OPTIONS,
+			],
+			callback: (fb) => {
+				const meter = self.levelMeters.find((m) => m.key === String(fb.options.meter))
+				const now = Date.now()
+				return meter?.channels.some((c) => self.meterStore.clipped(c.key, now, holdMs(fb.options))) ?? false
+			},
 		},
 	}
 	self.setFeedbackDefinitions(definitions)

@@ -1,6 +1,7 @@
 import type { CompanionVariableDefinitions, CompanionVariableValues } from '@companion-module/base'
 import type ModuleInstance from './main.js'
 import { type AnubisModel, formatGain, INPUT_MODES } from './model.js'
+import type { DynamicsBlock, LevelMeter } from './meters.js'
 import { selectedInput } from './selection.js'
 
 export type VariablesSchema = CompanionVariableValues
@@ -16,10 +17,27 @@ function otherSends(model: AnubisModel, strip: ReturnType<AnubisModel['strips']>
 }
 
 export function UpdateVariableDefinitions(self: ModuleInstance): void {
-	self.setVariableDefinitions(variableDefinitions(self.anubis?.model ?? null))
+	self.setVariableDefinitions(variableDefinitions(self.anubis?.model ?? null, self.grBlocks, self.levelMeters))
 }
 
-export function variableDefinitions(model: AnubisModel | null): CompanionVariableDefinitions<VariablesSchema> {
+/**
+ * A meter's variables: the reading itself is `<key>` (`gr_strip_<id>`,
+ * `deesser_strip_<id>`, `level_bus_<id>_l` …), its peak `<key>_peak`, and
+ * a level's clip `<key>_clip`.
+ */
+export function meterVariable(key: string, what: 'value' | 'peak' | 'clip' = 'value'): string {
+	return what === 'value' ? key : `${key}_${what}`
+}
+
+/**
+ * Variable definitions. `grBlocks` and `levelMeters`: what is metered
+ * (empty unless the connection's meters are on).
+ */
+export function variableDefinitions(
+	model: AnubisModel | null,
+	grBlocks: DynamicsBlock[] = [],
+	levelMeters: LevelMeter[] = [],
+): CompanionVariableDefinitions<VariablesSchema> {
 	const defs: CompanionVariableDefinitions<VariablesSchema> = {
 		device_name: { name: 'Anubis name' },
 		firmware: { name: 'Anubis firmware version' },
@@ -81,6 +99,19 @@ export function variableDefinitions(model: AnubisModel | null): CompanionVariabl
 		defs[`preamp_${p.inputId}_lowcut`] = { name: `${p.name} preamp: low cut` }
 		defs[`preamp_${p.inputId}_cut`] = { name: `${p.name} preamp: cut` }
 		defs[`preamp_${p.inputId}_lock`] = { name: `${p.name} preamp: locked` }
+	}
+	for (const b of grBlocks) {
+		const what = `${b.kind === 'bus' ? `${b.name} bus` : b.name}: ${b.stage === 'deesser' ? 'de-esser' : 'dynamics'} gain reduction`
+		defs[meterVariable(b.key)] = { name: `${what} (dB)` }
+		defs[meterVariable(b.key, 'peak')] = { name: `${what}, peak hold (dB)` }
+	}
+	for (const meter of levelMeters) {
+		for (const c of meter.channels) {
+			const what = meter.kind === 'bus' ? `${c.name} bus` : c.name
+			defs[meterVariable(c.key)] = { name: `${what}: level (dBFS)` }
+			defs[meterVariable(c.key, 'peak')] = { name: `${what}: level, peak hold (dBFS)` }
+			defs[meterVariable(c.key, 'clip')] = { name: `${what}: clipped within the peak hold` }
+		}
 	}
 	return defs
 }

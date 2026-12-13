@@ -1,6 +1,14 @@
 import type { DropdownChoice } from '@companion-module/base'
 import type ModuleInstance from './main.js'
-import { busChoices, preampChoices, soundIdChoices, stripChoices } from './feedbacks.js'
+import {
+	busChoices,
+	parseSnapChoice,
+	preampChoices,
+	snapChoices,
+	snapStripChoices,
+	soundIdChoices,
+	stripChoices,
+} from './feedbacks.js'
 import { INPUT_MODES } from './model.js'
 import {
 	busButton,
@@ -19,6 +27,7 @@ import {
 	preampPad,
 	type PreampSwitch,
 	preampSwitch,
+	recallSnap,
 	stripFader,
 	stripMute,
 	stripPan,
@@ -55,6 +64,7 @@ export type ActionsSchema = {
 	monitors_to_cue: { options: BusButtonOptions }
 	monitors_to_cue_all: { options: { set: OnOff } }
 	identify: { options: { set: OnOff } }
+	meter_reset_peaks: { options: Record<string, never> }
 	input_select: { options: { step: SelectStep } }
 	preamp_mode: { options: { preamp: number; mode: number } }
 	preamp_gain: { options: { preamp: number; db: number } }
@@ -70,6 +80,7 @@ export type ActionsSchema = {
 	talk_input: { options: { strip: number } }
 	talk_cue_button: { options: { bus: number } & TalkButtonOptions }
 	talk_all_button: { options: TalkButtonOptions }
+	snap_recall: { options: { snap: string; strip: number } }
 }
 
 type TalkButtonOptions = { event: TalkEvent; hold: number }
@@ -137,6 +148,8 @@ export function UpdateActions(self: ModuleInstance): void {
 	const preampsWith = (capability: string) =>
 		preampChoices(model).filter((c) => model?.preamp(c.id)?.capabilities[capability] === true)
 	const preamps = preampChoices(model)
+	const snaps = snapChoices(model)
+	const snapStrips = snapStripChoices(model)
 	// allowCustom on the id lists: they are empty until the Anubis's state
 	// has been read, and Companion checks saved buttons against them at
 	// start-up. Every write is checked against the live state anyway.
@@ -431,6 +444,15 @@ export function UpdateActions(self: ModuleInstance): void {
 				await self.write((m) => identify(m, o.set))
 			},
 		},
+		meter_reset_peaks: {
+			name: 'Meters: reset peaks',
+			description:
+				'Starts every peak hold and clip indicator again, on every button of this connection. Nothing is sent to the Anubis',
+			options: [],
+			callback: () => {
+				self.resetMeterPeaks()
+			},
+		},
 		input_select: {
 			name: 'Selected input: step',
 			description:
@@ -480,6 +502,30 @@ export function UpdateActions(self: ModuleInstance): void {
 					},
 					{ together: true },
 				)
+			},
+		},
+		snap_recall: {
+			name: 'Channel: recall a snap',
+			description:
+				"Recalls a stored EQ, dynamics or de-esser snap onto a channel, as choosing it in the channel's snap list does. A linked pair gets it on both sides. The snap also sets that section on or off as it was stored",
+			options: [
+				{
+					type: 'dropdown',
+					id: 'snap',
+					label: 'Snap',
+					choices: snaps,
+					default: snaps[0]?.id ?? 'eq:0',
+					allowCustom: true,
+				},
+				stripOption(withSelected(snapStrips)),
+			],
+			callback: async ({ options: o }) => {
+				const snap = parseSnapChoice(String(o.snap))
+				if (!snap) {
+					self.log('warn', `${String(o.snap)} isn't a snap`)
+					return
+				}
+				await self.write((m) => recallSnap(m, self.strip(m, o.strip), snap.category, snap.id))
 			},
 		},
 		talk_input: {

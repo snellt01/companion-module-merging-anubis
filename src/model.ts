@@ -2,9 +2,13 @@
 // addressed by the tree's own ids (strip, bus, input), never by on-screen
 // position, which changes when strips are moved.
 
+import { channelNames, type DynamicsBlock, type LevelMeter } from './meters.js'
 import type { Json, JsonObject } from './tree.js'
 
 export const MIXER_PATH = '$._oem_ui_process_engine.music.mixer'
+/** Router module types: analogue outputs and analogue inputs */
+const IO_OUTPUTS = 150
+const IO_INPUTS = 151
 export const MUSIC_MISSION = 3
 export const TESTED_FIRMWARE = '2.0.0-RL-26Q2-20260605.2+9abce1f5'
 // Levels are integer tenths of a dB; this is the bottom of the range (-inf).
@@ -126,6 +130,31 @@ export interface Preamp {
 	lowCutFreq: number
 	lock: boolean
 	capabilities: JsonObject
+}
+
+/**
+ * Snap (subset) categories a channel's effect section offers, in the web
+ * UI's order. Reverb and Eventide snaps are for the reverb bus only.
+ */
+export const SNAP_CATEGORIES = ['eq', 'dynamics', 'deesser'] as const
+export type SnapCategory = (typeof SNAP_CATEGORIES)[number]
+export const SNAP_CATEGORY_NAMES: Record<SnapCategory, string> = {
+	eq: 'EQ',
+	dynamics: 'Dynamics',
+	deesser: 'De-esser',
+}
+/** Snap slots per category */
+export const SNAP_SLOTS = 18
+// Strip types whose strip has EQ and DYN buttons for its own input: music and DAW inputs
+const SNAP_STRIP_TYPES = new Set([1, 4])
+
+/** A stored snap: a slot that isn't empty */
+export interface Snap {
+	category: SnapCategory
+	id: number
+	name: string
+	/** One of the Anubis's factory snaps */
+	readOnly: boolean
 }
 
 function obj(v: Json | undefined): JsonObject {
@@ -333,6 +362,130 @@ export class AnubisModel {
 		return this.busses().find((b) => b.id === id)
 	}
 
+	private inputOfStrip(): (stripId: number) => number {
+		const rawStrips = new Map(arr(this.mixer.strips).map((s) => [num(obj(s).id, -1), obj(s)]))
+		return (stripId) => num(rawStrips.get(stripId)?.input_id, -1)
+	}
+
+	/**
+	 * Dynamics and de-essers in use, for the gain-reduction meters. Dynamics:
+	 * shown strips whose input has dynamics on (a linked pair shown as one
+	 * strip once, by its first strip, covering both inputs), then buses with
+	 * dynamics on. The meter lists give an input its input id and a bus its
+	 * id × 2 and × 2 + 1; the ranges can overlap, so a bus id already used by
+	 * an input with dynamics on is left out. Then, with the de-esser licence,
+	 * the shown strips whose input has its de-esser on (inputs only have one).
+	 */
+	dynamicsBlocks(): DynamicsBlock[] {
+		const inputs = this.inputs()
+		const inputOf = this.inputOfStrip()
+		const stage = (v: JsonObject | undefined, name: 'dynamics' | 'deesser'): JsonObject | null => {
+			const d = obj(v?.[name])
+			return bool(d.enabled) ? d : null
+		}
+		const blocks: DynamicsBlock[] = []
+		const used = new Set<number>()
+		const strips = this.strips()
+		const stripBlocks = (name: 'dynamics' | 'deesser') => {
+			for (const strip of strips) {
+				if (strip.partnerId !== null && !strip.isPairLeader) continue
+				const partner = strips.find((s) => s.id === strip.partnerId)
+				const ids = [inputOf(strip.id)]
+				if (strip.partnerId !== null) ids.push(inputOf(strip.partnerId))
+				const on = ids.filter((id) => stage(inputs.get(id), name) !== null)
+				if (on.length === 0) continue
+				if (name === 'dynamics') for (const id of on) used.add(id)
+				blocks.push({
+					key: `${name === 'dynamics' ? 'gr' : 'deesser'}_strip_${strip.id}`,
+					kind: 'strip',
+					stage: name,
+					id: strip.id,
+					name: partner ? pairName(strip.name, partner.name) : strip.name,
+					meterIds: on,
+					makeup: name === 'dynamics' ? num(stage(inputs.get(on[0]), name)?.gain) : 0,
+				})
+			}
+		}
+		stripBlocks('dynamics')
+		for (const raw of arr(this.mixer.busses).map(obj)) {
+			const d = stage(raw, 'dynamics')
+			const id = num(raw.id, -1)
+			if (!d || id < 0 || raw.enabled === false) continue
+			const ids = [id * 2, id * 2 + 1].filter((m) => !used.has(m))
+			if (ids.length === 0) continue
+			blocks.push({
+				key: `gr_bus_${id}`,
+				kind: 'bus',
+				stage: 'dynamics',
+				id,
+				name: str(raw.name),
+				meterIds: ids,
+				makeup: num(d.gain),
+			})
+		}
+		// The web UI shows the de-esser only with its licence
+		if (this.deesserAuthorized) stripBlocks('deesser')
+		return blocks
+	}
+
+	/**
+	 * Level meters: the shown strips (a linked pair as one, both sides), the
+	 * buses (L/R), and with `io` the analogue inputs and outputs (router
+	 * modules of types 151 and 150, as the web UI lists them, not hidden).
+	 */
+	levelMeters(io: boolean): LevelMeter[] {
+		const inputOf = this.inputOfStrip()
+		const strips = this.strips()
+		const result: LevelMeter[] = []
+		for (const strip of strips) {
+			if (strip.partnerId !== null && !strip.isPairLeader) continue
+			const partner = strips.find((s) => s.id === strip.partnerId)
+			const sides = partner ? [strip, partner] : [strip]
+			result.push({
+				key: `strip_${strip.id}`,
+				kind: 'strip',
+				name: partner ? pairName(strip.name, partner.name) : strip.name,
+				channels: sides.map((s) => ({
+					key: `level_strip_${s.id}`,
+					name: s.name,
+					source: { from: 'strip', id: inputOf(s.id) },
+				})),
+			})
+		}
+		for (const bus of this.busses()) {
+			result.push({
+				key: `bus_${bus.id}`,
+				kind: 'bus',
+				name: bus.name,
+				channels: ['l', 'r'].map((side, index) => ({
+					key: `level_bus_${bus.id}_${side}`,
+					name: `${bus.name} ${side.toUpperCase()}`,
+					source: { from: 'bus', id: bus.id, index },
+				})),
+			})
+		}
+		if (!io) return result
+		for (const m of arr(this.tree._modules).map(obj)) {
+			const type = num(m.type, -1)
+			if ((type !== IO_OUTPUTS && type !== IO_INPUTS) || bool(m.io_hidden)) continue
+			const id = num(m.id, -1)
+			const outputs = type === IO_OUTPUTS
+			const given = arr(outputs ? m.outputs_name : m.inputs_name).map(str)
+			const name = `${str(m.name)} ${outputs ? 'out' : 'in'}`
+			result.push({
+				key: `io_${id}`,
+				kind: 'io',
+				name,
+				channels: channelNames(str(m.name), given.length, given).map((channel, index) => ({
+					key: `level_io_${id}_${index + 1}`,
+					name: `${channel} ${outputs ? 'out' : 'in'}`,
+					source: { from: 'io', module: id, direction: outputs ? 'outs' : 'ins', index },
+				})),
+			})
+		}
+		return result
+	}
+
 	/** Preamps of the shown strips' inputs, where the input has one */
 	preamps(): Preamp[] {
 		const inputs = this.inputs()
@@ -374,6 +527,46 @@ export class AnubisModel {
 
 	preamp(inputId: number): Preamp | undefined {
 		return this.preamps().find((p) => p.inputId === inputId)
+	}
+
+	/** The mixer has the de-esser licence: the web UI shows the de-esser (and its snaps) only then */
+	get deesserAuthorized(): boolean {
+		return bool(this.mixer.deesser_authorized)
+	}
+
+	/** The categories a channel's effect section shows */
+	snapCategories(): SnapCategory[] {
+		return SNAP_CATEGORIES.filter((c) => c !== 'deesser' || this.deesserAuthorized)
+	}
+
+	/** Stored snaps (not empty slots) of the categories a channel offers, by category then slot */
+	snaps(): Snap[] {
+		const subsets = obj(obj(this.tree._oem_ui_process_engine).subsets)
+		return this.snapCategories().flatMap((category) =>
+			arr(subsets[category])
+				.map(obj)
+				.filter((s) => s.empty === false && Number.isInteger(s.id))
+				.map((s) => ({ category, id: num(s.id), name: str(s.name), readOnly: bool(s.read_only) })),
+		)
+	}
+
+	snap(category: SnapCategory, id: number): Snap | undefined {
+		return this.snaps().find((s) => s.category === category && s.id === id)
+	}
+
+	/**
+	 * Channels a snap can be recalled onto, in on-screen order: music and DAW
+	 * input strips (which have EQ and DYN buttons for their own input), a
+	 * linked pair shown as one strip once, by its first strip
+	 */
+	snapStrips(): Strip[] {
+		return this.strips().filter((s) => SNAP_STRIP_TYPES.has(s.type) && (s.partnerId === null || s.isPairLeader))
+	}
+
+	/** The input has this processing block (`eq`, `dynamics`, `deesser`) */
+	inputHas(inputId: number, category: SnapCategory): boolean {
+		const block = this.inputs().get(inputId)?.[category]
+		return typeof block === 'object' && block !== null && !Array.isArray(block)
 	}
 
 	/**

@@ -5,13 +5,36 @@
 
 import type { CompanionPresetDefinitions, CompanionPresetSection } from '@companion-module/base'
 import type { CompanionButtonStyleProps } from '@companion-module/base'
-import { BLACK, BLUE, busChoices, GREEN, GREY, ORANGE, RED, stripChoices, WHITE, YELLOW } from './feedbacks.js'
+import {
+	BLACK,
+	BLUE,
+	busChoices,
+	GREEN,
+	GREY,
+	grLabel,
+	levelLabel,
+	ORANGE,
+	RED,
+	stripChoices,
+	WHITE,
+	YELLOW,
+} from './feedbacks.js'
 import type ModuleInstance from './main.js'
 import type { ModuleSchema } from './main.js'
 import { DEFAULT_HOLD_MS } from './talkback.js'
 import { SELECTED_INPUT } from './selection.js'
+import { meterVariable } from './variables.js'
+import type { LevelMeter } from './meters.js'
 
 const MIXER_BUS = 0
+/** dB at the bottom of the gain-reduction presets' bar */
+const GR_RANGE = 20
+/** dB below 0 dBFS at the bottom of the level presets' bar */
+const LEVEL_RANGE = 60
+/** The meter presets' bar: up the right side, narrow enough to leave the text the rest of the button */
+const METER_BAR = { position: 'right' as const, width: 8 }
+/** Small enough for a long name and two values above the bar */
+const METER_TEXT_SIZE = '7'
 
 const style = (text: string): CompanionButtonStyleProps => ({ text, size: 'auto', color: WHITE, bgcolor: BLACK })
 
@@ -320,6 +343,90 @@ export function UpdatePresets(self: ModuleInstance): void {
 		}
 	}
 	if (soundId.length > 0) sections.push({ id: 'soundid', name: 'SoundID', definitions: soundId })
+
+	// Level meters (only with the connection's meters on): a narrow bar the
+	// module draws up the right side, with the name and peaks as text (a
+	// simple button's text spans the whole width, so the bar is kept thin);
+	// a press resets the peaks
+	const reset = { down: [{ actionId: 'meter_reset_peaks' as const, options: {} }], up: [] }
+	const meterText = (text: string): CompanionButtonStyleProps => ({
+		...style(text),
+		size: METER_TEXT_SIZE,
+		alignment: 'center:top',
+	})
+	const levelSections: Record<LevelMeter['kind'], string[]> = { strip: [], bus: [], io: [] }
+	for (const meter of self.levelMeters) {
+		const key = `level_${meter.key}`
+		const peaks = meter.channels.map((c) => v(meterVariable(c.key, 'peak')))
+		presets[key] = {
+			type: 'simple',
+			name: `${levelLabel(meter)}: level`,
+			style: meterText(`${meter.name}\n${peaks.join('\n')}`),
+			steps: [reset],
+			feedbacks: [
+				{
+					feedbackId: 'level_meter',
+					options: {
+						meter: meter.key,
+						range: LEVEL_RANGE,
+						...METER_BAR,
+						withGr: true,
+						grRange: GR_RANGE,
+						pickoff: 'pre',
+						bus: MIXER_BUS,
+						ownHold: false,
+						hold: 2,
+					},
+				},
+				// The readings turn red while a clip is held (a simple
+				// button's text has one colour, so the name does too)
+				{ feedbackId: 'meter_clip', options: { meter: meter.key, ownHold: false, hold: 2 }, style: { color: RED } },
+			],
+		}
+		levelSections[meter.kind].push(key)
+	}
+	if (self.levelMeters.length > 0) {
+		presets.meter_reset_peaks = {
+			type: 'simple',
+			name: 'Reset meter peaks',
+			style: style('RESET\nPEAKS'),
+			steps: [reset],
+			feedbacks: [],
+		}
+		levelSections.strip.unshift('meter_reset_peaks')
+	}
+	for (const [kind, name] of [
+		['strip', 'Meters: strips'],
+		['bus', 'Meters: buses'],
+		['io', 'Meters: analogue I/O'],
+	] as const) {
+		if (levelSections[kind].length > 0) sections.push({ id: `meters_${kind}`, name, definitions: levelSections[kind] })
+	}
+
+	// Gain reduction (only with the connection's meters on): a red bar the
+	// module draws, growing down from the top
+	const gr: string[] = []
+	for (const block of self.grBlocks) {
+		const name = grLabel(block)
+		// "GR" for dynamics, "DS" for a de-esser
+		const tag = block.stage === 'deesser' ? 'DS' : 'GR'
+		const now = v(meterVariable(block.key))
+		const peak = v(meterVariable(block.key, 'peak'))
+		presets[`${block.key}_bar`] = {
+			type: 'simple',
+			name: `${name}: gain reduction`,
+			style: meterText(`${block.name}\n${tag} ${now}\npk ${peak}`),
+			steps: [reset],
+			feedbacks: [
+				{
+					feedbackId: 'gr_meter',
+					options: { block: block.key, range: GR_RANGE, ...METER_BAR, ownHold: false, hold: 2 },
+				},
+			],
+		}
+		gr.push(`${block.key}_bar`)
+	}
+	if (gr.length > 0) sections.push({ id: 'gain_reduction', name: 'Gain reduction', definitions: gr })
 
 	presets.identify = {
 		type: 'simple',

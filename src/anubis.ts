@@ -5,6 +5,7 @@
 // comes back.
 
 import { BayeuxListener, type BayeuxMessage } from './bayeux.js'
+import { IO_METER_CHANNEL, METER_CHANNEL } from './meters.js'
 import { AnubisModel } from './model.js'
 import { applyChange, type Json, type JsonObject } from './tree.js'
 import type { Write } from './writes.js'
@@ -18,6 +19,8 @@ export interface AnubisEvents {
 	loaded(model: AnubisModel): void
 	/** One or more changes were applied */
 	changed(model: AnubisModel): void
+	/** A meter push (only when `meters` or `ioMeters` is on), as the Anubis sent it on `channel` */
+	meters?(channel: string, value: Json): void
 }
 
 export interface AnubisOptions {
@@ -26,6 +29,10 @@ export interface AnubisOptions {
 	retryMs?: number
 	/** How long to wait for a write to come back (default 2 s) */
 	confirmMs?: number
+	/** Also subscribe to the mixer's meters (levels, gain reduction); off by default */
+	meters?: boolean
+	/** Also subscribe to the router's meters (analogue I/O); off by default */
+	ioMeters?: boolean
 }
 
 type Change = { path: string; value: Json }
@@ -157,7 +164,10 @@ export class AnubisConnection {
 			this.events.status('connecting')
 			try {
 				this.early = []
-				await listener.join(['/ravenna/settings', '/ravenna/errors'])
+				const channels = ['/ravenna/settings', '/ravenna/errors']
+				if (this.options.meters) channels.push(METER_CHANNEL)
+				if (this.options.ioMeters) channels.push(IO_METER_CHANNEL)
+				await listener.join(channels)
 				const listening = listener.listen()
 				listening.catch(() => undefined) // awaited below
 				const tree = await this.readState()
@@ -203,6 +213,11 @@ export class AnubisConnection {
 	private onMessage(message: BayeuxMessage): void {
 		if (message.channel === '/ravenna/errors') {
 			this.events.log('warn', `Anubis reported an error: ${JSON.stringify(message.data)}`)
+			return
+		}
+		if (message.channel === METER_CHANNEL || message.channel === IO_METER_CHANNEL) {
+			const wanted = message.channel === METER_CHANNEL ? this.options.meters : this.options.ioMeters
+			if (wanted && this.ready && isChange(message.data)) this.events.meters?.(message.channel, message.data.value)
 			return
 		}
 		if (message.channel !== '/ravenna/settings' || !isChange(message.data)) return

@@ -16,7 +16,10 @@ feedbacks, controls the mixer's strips (mute, solo, fader, pan), buses
 (master, mute, dim, mono, ref, SoundID profile), talkback (talk to a cue
 bus, talk to all, source), C > M (a cue bus on the monitors), M > C
 (the monitor mix to a cue bus), preamps (input type, gain, 48 V,
-pad/boost, phase, low cut, cut, lock) and identify, publishes the
+pad/boost, phase, low cut, cut, lock), snap recall onto a channel (EQ,
+dynamics, de-esser) and identify, shows levels, clips and gain
+reduction (dynamics and de-esser) of the mixer and the analogue I/O, with
+peak holds, when its meters are turned on (off by default), publishes the
 mixer's inputs in on-screen order, and offers presets. Every action
 except M > C has been tested on a real Anubis (firmware
 `2.0.0-RL-26Q2-20260605.2`, Music mission), from the module and from
@@ -28,17 +31,18 @@ See [HELP.md](./companion/HELP.md) for users and [LICENSE](./LICENSE)
 
 ## How it works
 
-| File                                                                       | Does                                                                                                                                                                                                                                                                                               |
-| -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/bayeux.ts`                                                            | CometD client over long-polling. Sends the protocol's join, poll and leave messages, and publishes writes on `/service/ravenna/settings` only if they pass `writes.ts`'s allowlist, one at a time beside the long poll                                                                             |
-| `src/writes.ts`                                                            | The fixed list of writes, each built as the web UI builds it after checking the target exists and the web UI would allow it; plus the allowlist of paths and fields checked before publishing                                                                                                      |
-| `src/anubis.ts`                                                            | Joins the feed, reads the whole state with one `GET /API/get_device_status:$`, then applies each `{path, value}` change pushed on `/ravenna/settings`. Starts again after 5 s if anything fails. Sends writes (one per control every 50 ms, latest wins) and waits up to 2 s for them to come back |
-| `src/tree.ts`                                                              | Applies a change to the stored state: the three path forms the Anubis uses. Lists kept by id (strips, sends, inputs, buses) merge by id, as the Anubis sends only the items that changed; when such a list adds or leaves out items, `anubis.ts` reads the whole state again a second later        |
-| `src/model.ts`                                                             | Strips (in on-screen order, linked pairs), buses and preamps, by the Anubis's own ids                                                                                                                                                                                                              |
-| `src/talkback.ts`                                                          | What a TALK key sends on press and release: a tap latches, a hold talks only while held                                                                                                                                                                                                            |
-| `src/selection.ts`                                                         | The selected input the ▲ / ▼ keys step through (connected inputs, on-screen order), kept in the module only; resolves the "Selected input" strip choice                                                                                                                                            |
-| `src/variables.ts`, `src/feedbacks.ts`, `src/actions.ts`, `src/presets.ts` | What Companion shows and offers: variables, feedbacks, actions (each built through `writes.ts`) and ready-made buttons                                                                                                                                                                             |
-| `src/__tests__/`                                                           | Tests, with a pretend Anubis (`fake-anubis.ts`) serving a trimmed, anonymised copy of the real state                                                                                                                                                                                               |
+| File                                                                       | Does                                                                                                                                                                                                                                                                                                                                                                            |
+| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/bayeux.ts`                                                            | CometD client over long-polling. Sends the protocol's join, poll and leave messages, and publishes writes on `/service/ravenna/settings` only if they pass `writes.ts`'s allowlist, one at a time beside the long poll                                                                                                                                                          |
+| `src/writes.ts`                                                            | The fixed list of writes, each built as the web UI builds it after checking the target exists and the web UI would allow it; plus the allowlist of paths and fields checked before publishing                                                                                                                                                                                   |
+| `src/anubis.ts`                                                            | Joins the feed, reads the whole state with one `GET /API/get_device_status:$`, then applies each `{path, value}` change pushed on `/ravenna/settings`. Starts again after 5 s if anything fails. Sends writes (one per control every 50 ms, latest wins) and waits up to 2 s for them to come back                                                                              |
+| `src/tree.ts`                                                              | Applies a change to the stored state: the three path forms the Anubis uses. Lists kept by id (strips, sends, inputs, buses) merge by id, as the Anubis sends only the items that changed; when such a list adds or leaves out items, `anubis.ts` reads the whole state again a second later                                                                                     |
+| `src/model.ts`                                                             | Strips (in on-screen order, linked pairs), buses and preamps, by the Anubis's own ids                                                                                                                                                                                                                                                                                           |
+| `src/meters.ts`                                                            | Meters, only when the connection's meter options are on: levels and clips of strips and buses (`/ravenna/monitoring_meters`) and analogue I/O (`/ravenna/meter`), gain reduction of dynamics (`dB(in) − dB(out) + makeup`) and de-essers; keeps each meter's last minute so any peak hold up to 60 s can be read; draws the bars for the `level_meter` and `gr_meter` feedbacks |
+| `src/talkback.ts`                                                          | What a TALK key sends on press and release: a tap latches, a hold talks only while held                                                                                                                                                                                                                                                                                         |
+| `src/selection.ts`                                                         | The selected input the ▲ / ▼ keys step through (connected inputs, on-screen order), kept in the module only; resolves the "Selected input" strip choice                                                                                                                                                                                                                         |
+| `src/variables.ts`, `src/feedbacks.ts`, `src/actions.ts`, `src/presets.ts` | What Companion shows and offers: variables, feedbacks, actions (each built through `writes.ts`) and ready-made buttons                                                                                                                                                                                                                                                          |
+| `src/__tests__/`                                                           | Tests, with a pretend Anubis (`fake-anubis.ts`) serving a trimmed, anonymised copy of the real state                                                                                                                                                                                                                                                                            |
 
 Variables and feedbacks address strips by id, so moving strips on the
 Anubis doesn't change what a button shows. `strip_<id>_*` variables are
@@ -53,7 +57,9 @@ it isn't designed to. So the module:
 - Sends only messages the Anubis's web UI sends, built the same way, from
   a fixed list. There is no "set any value" action.
 - Never sends reboot, save, shutdown, factory reset, delete or clear
-  commands, or anything under `/commands/`.
+  commands, or anything under `/commands/`. The only action (`$.actions.*`)
+  it sends is a snap recall (`recall_from_subset`) onto a channel's EQ,
+  dynamics or de-esser; it never stores, renames or deletes a snap.
 - Sends nothing when it connects, not even the UI's request for the full
   state; it reads the state with GET requests instead.
 - Refuses any strip, bus, preamp or setting that isn't in the Anubis's
@@ -62,6 +68,11 @@ it isn't designed to. So the module:
   the web UI, and checks each change against what the Anubis reports back.
 - Respects the preamp lock, and offers 48 V and other preamp settings only
   where the Anubis says the preamp has them.
+- Receives meters only when the connection's meter options are on (off by
+  default): the Anubis sends every meter to every client that asks, 10
+  times a second, at a cost in its CPU for each client and each meter
+  stream. Peak holds and their reset are the module's own: it never sends
+  the Anubis's own meter-hold reset.
 - Logs a warning when the Anubis's firmware differs from the one it was
   tested on (`2.0.0-RL-26Q2-20260605.2`).
 
@@ -120,6 +131,67 @@ package versions at least three days old.
 - [x] Re-send every variable value after the definitions change (strips
       moved, linked or renamed): Companion clears the values, and only
       changed ones were being sent, leaving the rest blank.
+- [x] Snap recall: an action with the snap (EQ, dynamics, de-esser;
+      stored slots only, de-esser only with its licence) and the channel
+      (music and DAW inputs, a linked pair once) as dropdowns, sending
+      `recall_from_subset` as the web UI does. No "snap loaded" feedback:
+      the Anubis keeps no record of which snap a channel last had, so
+      it can't be read from the unit (user's decision, 2026-12-12).
+- [x] Test snap recall from the module on a real unit: an EQ snap onto
+      a linked pair took, and recalling the factory reset snap undid it
+      (2026-12-12).
+- [x] Check what the unit reports for the right-hand side of a linked
+      pair after a snap recall: the partner takes the snap, but the unit
+      sends only its `enabled`, not its new bands, so the module's copy
+      keeps the old ones. Nothing the module shows depends on them.
+- [ ] Decide whether to read the state again after a snap recall on a
+      linked pair, so the stored copy matches the unit.
+- [x] Gain-reduction meters (opt-in connection option, off by default):
+      `gr_<strip|bus>_<id>` and `_peak` variables, to 0.1 dB with a peak
+      hold, for each strip and bus with dynamics on. Checked against a
+      real unit's state and meters, read only (2026-12-12).
+- [x] All metering (2026-12-13): levels and clips for every shown strip
+      (each side of a pair) and bus, de-esser gain reduction, and the
+      analogue inputs and outputs (a second opt-in option); peak hold set
+      per connection (0–60 s) or per button; a reset action; level and
+      clip feedbacks and presets. Tested on a real unit, read only, and
+      from Companion buttons.
+- [x] Check de-esser gain reduction with a de-esser working: checked on
+      a real unit (wideband and split-band), the module matched
+      `dB(in) − dB(out)`; the Anubis sends a de-esser's meters only
+      while it's on. Shown only with the de-esser licence
+      (`deesser_authorized`), as the web UI does.
+- [x] Before committing the metering, tested on a real unit and
+      Companion: peak hold 0, 2 and 60 s and the reset key; meters off,
+      mixer-only and on again (nothing received while off); the
+      connection cut for 30 s and restored (it reconnected; meters now
+      go blank after 2 s without pushes instead of freezing); a strip's
+      dynamics turned on by a snap recall (its GR variable came and went);
+      EQ and dynamics snap recall from Companion keys on firmware 2.1.1.
+- [x] Gain reduction beside the level bars on one button (`withGr` on
+      the level bar, on in the presets): checked on a real unit, MIC 1's
+      GR peak showed beside its level (2026-12-13).
+- [x] Post-fader option on the level bar (strips): the strip's level
+      plus its fader on a chosen bus, as the Anubis's web UI works it
+      out. Checked on a real unit against the pre-fader bar of the same
+      strip (fader −20.7 dB, the bar ~20 dB lower; 2026-12-13).
+- [ ] Watch a meter clip on a real unit (the clip bit, red text, the
+      bar's clip end): nothing has clipped in any test so far.
+- [ ] Check bus gain reduction, and a linked pair's, while they are
+      reducing (only 0 dB seen so far).
+- [x] Choose the gain-reduction display: the `gr_meter` bar (it can hold
+      peaks per button), in red; the layered gauge preset was removed.
+      Meter presets put a narrow bar (8%) up the right side.
+- [ ] Decide whether to move the CometD client to WebSocket (left for
+      later, 2026-12-13): over
+      long-polling, each meter push ends the poll, so the meters cost
+      about 10 HTTP requests a second. A real unit accepts WebSocket, but
+      still answers a `/meta/connect` with each push, and a short
+      comparison and a 12-hour one showed no CPU saving on the unit; the
+      only gain is fewer HTTP requests from Companion. If done: ignore non-JSON frames (a unit once sent an
+      HTML 400 page first) and close the socket only after the
+      `/meta/disconnect` reply (closing at once left the client counted
+      for about 45 s).
 - [ ] Strip groups: group fader, mute and solo.
 - [ ] Decide whether recalling the Anubis's mixer presets
       (`load_from_preset`) belongs in the module: it changes the whole

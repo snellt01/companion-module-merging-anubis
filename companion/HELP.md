@@ -4,7 +4,7 @@ Controls a Merging Anubis in the **Music mission** through its web API:
 mixer faders, mutes, solos and pan, bus master, mute, dim and mono,
 SoundID Reference on the monitor and cue buses, talkback, C > M (a cue
 bus on the monitors) and M > C (the monitor mix to a cue bus), the
-preamps, and identify. Buttons show the Anubis's current state, whether a
+preamps, snap recall onto a channel, and identify. Buttons show the Anubis's current state, whether a
 change was made in Companion, on the unit, in its web UI or over OSC.
 
 Strips, buses and preamps can all be changed from buttons, but only where
@@ -14,6 +14,24 @@ the Anubis's own web UI would let you change them.
 
 - **IP address or hostname** of the Anubis. Companion must be able to
   reach its web UI (port 80).
+- **Mixer meters** (off by default): receive the mixer's meters: the
+  level and clip of each strip and bus, and how much each dynamics and
+  de-esser in use is reducing the level (de-essers only with the Anubis's
+  de-esser licence, as its web UI shows them only then). The Anubis sends all its meters,
+  10 times a second, to every client that asks, which costs it a little
+  CPU for each one: leave this off unless you use the meters.
+- **Analogue I/O meters** (off by default; with the mixer meters on): also
+  receive the router's meters, for the levels of the analogue inputs (the
+  preamps, before the mixer) and outputs (line outs, headphones). A second
+  stream from the Anubis, with its own CPU cost.
+- **Peak hold** (seconds, 0 to 60, default 2; 0 is no hold): how long a
+  peak stays before it falls back, and how long a clip shows. Each meter
+  button can set its own instead.
+
+Changing any of these settings reconnects to the Anubis, so every peak
+and clip hold starts again. If the meters stop arriving for 2 seconds (the
+connection dropped), every meter variable and bar goes blank until they
+come back, rather than showing the last level as if it were live.
 
 ### Feedbacks
 
@@ -42,6 +60,39 @@ the Anubis's own web UI would let you change them.
   Anubis then refuses its mute, solo and pan, and its web UI greys them
   out; the strip presets turn grey.
 - **Anubis: identify on**.
+- **Meters: level bar** (with the meters on): a strip's, bus's or
+  analogue connector's level, one bar for each side of a pair or stereo
+  bus: green, yellow above -18 dBFS, red above -6, a white line at the
+  peak, and red at the far end while a clip is held. Choose the meter,
+  the range in dB below 0 dBFS (default 60), the position (up the right
+  side, or along the bottom) and the bar's size (default 8% of the
+  button, so the text keeps the rest). **Gain reduction beside it** (on
+  by default): when the strip or bus has its dynamics (or de-esser) on,
+  a red gain-reduction bar for each stands just inside the level bars,
+  growing down from the top, with its own range (default 20 dB).
+  **Strip level: pre- or post-fader.** The Anubis meters a strip at its
+  input, before EQ, dynamics, fader and mute (pre-fader, the default).
+  Post-fader adds the strip's fader on a chosen bus, worked out the way
+  the Anubis's own web UI shows it: no EQ, dynamics, pan or mute in it,
+  and off below -72 dB or where the strip isn't on that bus. The bus can
+  be an expression, so the meter can follow a page's bus choice. Bars
+  only: the level variables stay pre-fader.
+- **Meters: gain-reduction bar** (with the meters on): a strip's or bus's
+  dynamics, or a strip's de-esser, as a bar growing down from the top
+  (or leftwards along the bottom) as gain reduction rises, red, with a
+  white line at the peak. Choose the
+  strip or bus, the range in dB (default 20), the position and the size.
+- **Meters: clipped** (with the meters on): a strip, bus or analogue
+  connector clipped (either side of a pair) within the peak hold. By
+  default it turns the button's text red; the level presets use it so
+  their readings go red while a clip is held.
+
+The three meter feedbacks can each have their **own peak hold** (0 to 60
+seconds) instead of the connection's, so one button can hold peaks for
+10 seconds while another shows no hold. On a layered button the bars
+need somewhere to go: add an Image element to the button, then in the
+bar feedback's style, set that element's image to the feedback's image
+(the meter presets come with this done).
 
 ### Variables
 
@@ -89,6 +140,25 @@ Numbers in the names are the Anubis's own ids (MIC 1 is 1000, MIC 2 is
   and where the preamp has them `_48v`, `_pad` and `_lift` (boost, which
   the Anubis stores as `lift`)
 - `device_name`, `firmware`, `identify`
+- With the meters on, levels in dBFS to a tenth (`-∞` for silence, as text, so test for it
+  before comparing a level as a number), each
+  with `_peak` (the highest within the connection's peak hold) and
+  `_clip` (clipped within it):
+  - `level_strip_<id>` for each strip shown in the mixer (each side of a
+    linked pair has its own)
+  - `level_bus_<id>_l` and `level_bus_<id>_r` for each bus
+  - with the analogue I/O meters on, `level_io_<module>_<n>` for each
+    channel of each analogue input and output (`n` from 1), named in the
+    variables list ("Combo 1 in", "Headphone 1 L out")
+- With the meters on, gain reduction in dB to a tenth (0 when nothing is
+  reduced or the input is below about -70 dBFS), each with `_peak`:
+  `gr_strip_<id>` for each strip with dynamics on (a linked pair once,
+  the larger of its two sides), `gr_bus_<id>` for each bus with dynamics
+  on, and `deesser_strip_<id>` for each strip with its de-esser on (with the
+  de-esser licence). The
+  Anubis sends no gain-reduction value itself: it is worked out from the
+  stage's input and output levels (and the dynamics' makeup gain).
+  Meters are sample snapshots every 100 ms, so short peaks can be missed.
 
 ### Actions
 
@@ -185,8 +255,17 @@ Numbers in the names are the Anubis's own ids (MIC 1 is 1000, MIC 2 is
 - **Cue bus: M > C ALL**: M > C on every cue bus with its own mix. Toggle
   turns them all off if any has M > C on (the Anubis's M > C CLEAR),
   otherwise all on.
+- **Channel: recall a snap**: pick a stored snap (EQ, dynamics, or
+  de-esser when the Anubis has the de-esser licence; factory snaps are
+  marked) and a channel (a music or DAW input; a linked pair is one
+  entry and gets the snap on both sides). Recalls it as choosing it in
+  the channel's snap list does. A snap also switches that section on or
+  off as it was stored. There is no feedback for which snap is loaded:
+  the Anubis doesn't keep track of that.
 - **Anubis: identify**: on, off or toggle, as the web UI's Identify me
   switch: the Anubis shows itself.
+- **Meters: reset peaks**: starts every peak hold and clip indicator of
+  this connection again. Nothing is sent to the Anubis.
 - **Selected input: step**: next, previous, first or last of the
   connected inputs, in the Anubis's on-screen order (a linked pair once),
   wrapping round. Nothing is sent to the Anubis: it only chooses the
@@ -224,6 +303,12 @@ strips, buses and preamps:
   them and M > C ALL (lit while M > C is on); and a source button for
   each strip that can be the talkback's input.
 - **Anubis**: identify.
+- **Meters: strips / buses / analogue I/O** (with the meters on): a
+  level button for each, with the name and peak, and a narrow bar up the
+  right side; pressing one resets the peaks. Also **Reset meter peaks**.
+- **Gain reduction** (with the meters on): for each strip and bus with
+  dynamics on, and each strip with its de-esser on ("DS"): the name, the
+  value and the peak, with a narrow red bar up the right side.
 
 Each lights up with the state, whatever changed it. After placing one,
 its strip or bus can be changed in the button's action and feedback.
@@ -250,4 +335,5 @@ Anubis changes what some buttons do:
   by their ID, not their position, so moving or renaming strips on the
   Anubis doesn't change what a button shows.
 - The module only sends what the Anubis's own web UI sends. It can't
-  reboot, save, reset or delete anything.
+  reboot, save, reset or delete anything, and can't store or delete
+  snaps, only recall them.
