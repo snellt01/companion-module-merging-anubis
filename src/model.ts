@@ -148,6 +148,28 @@ export const SNAP_SLOTS = 18
 // Strip types whose strip has EQ and DYN buttons for its own input: music and DAW inputs
 const SNAP_STRIP_TYPES = new Set([1, 4])
 
+/** The dynamics bands a channel's keys and dials work: their place in `dynamics_bands` */
+export const DYN_BANDS = { comp: 2, lim: 3 } as const
+export type DynBand = keyof typeof DYN_BANDS
+export const DYN_BAND_NAMES: Record<DynBand, string> = { comp: 'Compressor', lim: 'Limiter' }
+/** Threshold ranges the web UI offers, in tenths of a dB */
+export const DYN_THRESHOLD_MIN: Record<DynBand, number> = { comp: -960, lim: -1440 }
+export const DYN_THRESHOLD_MAX = 0
+
+export interface DynamicsBand {
+	/** Tenths of a dB */
+	threshold: number
+	/** Not bypassed */
+	on: boolean
+}
+
+export interface ChannelProcessing {
+	eq: boolean
+	dynamics: boolean
+	comp: DynamicsBand
+	lim: DynamicsBand
+}
+
 /** A stored snap: a slot that isn't empty */
 export interface Snap {
 	category: SnapCategory
@@ -325,6 +347,38 @@ export class AnubisModel {
 		return typeof dsp.max_eqs === 'number' && typeof dsp.allocated_eqs === 'number'
 			? dsp.max_eqs - dsp.allocated_eqs
 			: null
+	}
+
+	/** Dynamics the mixer's DSP has left; null when not reported */
+	get freeDynamics(): number | null {
+		const dsp = obj(this.mixer.dsp_ressources)
+		return typeof dsp.max_dynamics === 'number' && typeof dsp.allocated_dynamics === 'number'
+			? dsp.max_dynamics - dsp.allocated_dynamics
+			: null
+	}
+
+	/**
+	 * A channel input's EQ and dynamics as its effect section shows them;
+	 * null when the input has no EQ or dynamics block, or the dynamics have
+	 * no compressor and limiter bands
+	 */
+	processing(inputId: number): ChannelProcessing | null {
+		const input = this.inputs().get(inputId)
+		const eq = input?.eq
+		const dyn = input?.dynamics
+		if (typeof eq !== 'object' || eq === null || Array.isArray(eq)) return null
+		if (typeof dyn !== 'object' || dyn === null || Array.isArray(dyn)) return null
+		const bands = arr(dyn.dynamics_bands).map(obj)
+		const band = (b: DynBand): DynamicsBand | null => {
+			const raw = bands[DYN_BANDS[b]]
+			return raw && typeof raw.threshold === 'number' && typeof raw.bypass === 'boolean'
+				? { threshold: raw.threshold, on: !raw.bypass }
+				: null
+		}
+		const comp = band('comp')
+		const lim = band('lim')
+		if (!comp || !lim) return null
+		return { eq: bool(eq.enabled), dynamics: bool(dyn.enabled), comp, lim }
 	}
 
 	busses(): Bus[] {

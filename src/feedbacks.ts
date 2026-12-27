@@ -24,6 +24,14 @@ type StripOptions = { strip: number; bus: number }
 type BusOptions = { bus: number }
 type LevelOptions = StripOptions & { compare: Compare; db: number }
 type Compare = 'atOrAbove' | 'below'
+/** What of a channel's processing a key shows: a section, or a dynamics band */
+type ProcessingPart = 'eq' | 'dynamics' | 'comp' | 'lim'
+const PROCESSING_PARTS: DropdownChoice<ProcessingPart>[] = [
+	{ id: 'eq', label: 'EQ on' },
+	{ id: 'dynamics', label: 'Dynamics on' },
+	{ id: 'comp', label: 'Compressor in' },
+	{ id: 'lim', label: 'Limiter in' },
+]
 
 export type FeedbacksSchema = {
 	strip_mute: { type: 'boolean'; options: StripOptions }
@@ -44,6 +52,7 @@ export type FeedbacksSchema = {
 	monitors_to_cue_any: { type: 'boolean'; options: Record<string, never> }
 	strip_disconnected: { type: 'boolean'; options: { strip: number } }
 	identify: { type: 'boolean'; options: Record<string, never> }
+	channel_processing: { type: 'boolean'; options: { strip: number; what: ProcessingPart } }
 	gr_meter: { type: 'advanced'; options: { block: string; range: number } & BarOptions & HoldOptions }
 	level_meter: {
 		type: 'advanced'
@@ -450,6 +459,24 @@ export function UpdateFeedbacks(self: ModuleInstance): void {
 			callback: (fb) => {
 				const strip = stripOf(fb.options.strip)
 				return strip !== undefined && !strip.connected
+			},
+		},
+		channel_processing: {
+			type: 'boolean',
+			name: 'Channel: EQ, dynamics, compressor or limiter on',
+			description:
+				"A channel's EQ or dynamics section is on, or its compressor or limiter is in (the band can be in while the dynamics are off, when it doesn't act)",
+			defaultStyle: { bgcolor: GREEN, color: WHITE },
+			options: [
+				{ ...stripOptions[0] },
+				{ type: 'dropdown', id: 'what', label: 'On', choices: PROCESSING_PARTS, default: 'eq' },
+			],
+			callback: (fb) => {
+				const m = model()
+				const p = m?.processing(self.strip(m, fb.options.strip))
+				if (!p) return false
+				const what = fb.options.what
+				return what === 'comp' || what === 'lim' ? p[what].on : p[what] === true
 			},
 		},
 		identify: {

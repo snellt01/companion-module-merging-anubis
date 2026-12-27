@@ -254,7 +254,37 @@
 							"enabled": false
 						},
 						"dynamics": {
-							"enabled": false
+							"enabled": false,
+							"dynamics_bands": [
+								{
+									"threshold": -1440,
+									"ratio": 0.03125,
+									"attack": 100,
+									"release": 12000,
+									"bypass": true
+								},
+								{
+									"threshold": -1440,
+									"ratio": 1,
+									"attack": 100,
+									"release": 12000,
+									"bypass": false
+								},
+								{
+									"threshold": -200,
+									"ratio": 4,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": false
+								},
+								{
+									"threshold": 0,
+									"ratio": 32,
+									"attack": 100,
+									"release": 50000,
+									"bypass": true
+								}
+							]
 						},
 						"deesser": {
 							"enabled": false
@@ -284,7 +314,37 @@
 							"enabled": false
 						},
 						"dynamics": {
-							"enabled": false
+							"enabled": false,
+							"dynamics_bands": [
+								{
+									"threshold": -1440,
+									"ratio": 0.03125,
+									"attack": 100,
+									"release": 12000,
+									"bypass": true
+								},
+								{
+									"threshold": -1440,
+									"ratio": 1,
+									"attack": 100,
+									"release": 12000,
+									"bypass": false
+								},
+								{
+									"threshold": -200,
+									"ratio": 4,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": false
+								},
+								{
+									"threshold": 0,
+									"ratio": 32,
+									"attack": 100,
+									"release": 50000,
+									"bypass": true
+								}
+							]
 						},
 						"deesser": {
 							"enabled": false
@@ -315,7 +375,37 @@
 							"enabled": false
 						},
 						"dynamics": {
-							"enabled": false
+							"enabled": false,
+							"dynamics_bands": [
+								{
+									"threshold": -1440,
+									"ratio": 0.03125,
+									"attack": 100,
+									"release": 12000,
+									"bypass": true
+								},
+								{
+									"threshold": -1440,
+									"ratio": 1,
+									"attack": 100,
+									"release": 12000,
+									"bypass": false
+								},
+								{
+									"threshold": -200,
+									"ratio": 4,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": false
+								},
+								{
+									"threshold": 0,
+									"ratio": 32,
+									"attack": 100,
+									"release": 50000,
+									"bypass": true
+								}
+							]
 						},
 						"deesser": {
 							"enabled": false
@@ -346,7 +436,37 @@
 							"enabled": false
 						},
 						"dynamics": {
-							"enabled": false
+							"enabled": false,
+							"dynamics_bands": [
+								{
+									"threshold": -1440,
+									"ratio": 0.03125,
+									"attack": 100,
+									"release": 12000,
+									"bypass": true
+								},
+								{
+									"threshold": -1440,
+									"ratio": 1,
+									"attack": 100,
+									"release": 12000,
+									"bypass": false
+								},
+								{
+									"threshold": -200,
+									"ratio": 4,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": false
+								},
+								{
+									"threshold": 0,
+									"ratio": 32,
+									"attack": 100,
+									"release": 50000,
+									"bypass": true
+								}
+							]
 						},
 						"deesser": {
 							"enabled": false
@@ -377,7 +497,37 @@
 							"enabled": false
 						},
 						"dynamics": {
-							"enabled": false
+							"enabled": false,
+							"dynamics_bands": [
+								{
+									"threshold": -1440,
+									"ratio": 0.03125,
+									"attack": 100,
+									"release": 12000,
+									"bypass": true
+								},
+								{
+									"threshold": -1440,
+									"ratio": 1,
+									"attack": 100,
+									"release": 12000,
+									"bypass": false
+								},
+								{
+									"threshold": -140,
+									"ratio": 4,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": false
+								},
+								{
+									"threshold": -80,
+									"ratio": 32,
+									"attack": 100,
+									"release": 50000,
+									"bypass": false
+								}
+							]
 						},
 						"deesser": {
 							"enabled": false
@@ -408,7 +558,37 @@
 							"enabled": false
 						},
 						"dynamics": {
-							"enabled": false
+							"enabled": false,
+							"dynamics_bands": [
+								{
+									"threshold": -1440,
+									"ratio": 0.03125,
+									"attack": 100,
+									"release": 12000,
+									"bypass": true
+								},
+								{
+									"threshold": -1440,
+									"ratio": 1,
+									"attack": 100,
+									"release": 12000,
+									"bypass": false
+								},
+								{
+									"threshold": -140,
+									"ratio": 4,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": false
+								},
+								{
+									"threshold": -80,
+									"ratio": 32,
+									"attack": 100,
+									"release": 50000,
+									"bypass": false
+								}
+							]
 						},
 						"deesser": {
 							"enabled": false
@@ -438,7 +618,37 @@
 							"enabled": false
 						},
 						"dynamics": {
-							"enabled": false
+							"enabled": false,
+							"dynamics_bands": [
+								{
+									"threshold": -1440,
+									"ratio": 0.03125,
+									"attack": 100,
+									"release": 12000,
+									"bypass": true
+								},
+								{
+									"threshold": -1440,
+									"ratio": 1,
+									"attack": 100,
+									"release": 12000,
+									"bypass": false
+								},
+								{
+									"threshold": -200,
+									"ratio": 4,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": false
+								},
+								{
+									"threshold": 0,
+									"ratio": 32,
+									"attack": 100,
+									"release": 50000,
+									"bypass": true
+								}
+							]
 						},
 						"deesser": {
 							"enabled": false

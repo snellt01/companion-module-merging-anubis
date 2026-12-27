@@ -80,6 +80,15 @@ it isn't designed to. In practice:
   down"), `bus_master` / `bus_master_step`, `preamp_gain` /
   `preamp_gain_step`, and pan likewise. A rename and a merge were both
   considered and turned down.
+- **Channel processing writes** (user asked for them, 2026-12-13, for a
+  channel page on the Stream Deck +): a channel input's EQ and dynamics
+  `{enabled}`, and only the compressor and limiter bands
+  (`dynamics_bands[2]` / `[3]`: `{bypass}`, `{threshold}` in the web UI's
+  ranges). Music and DAW input channels only, a linked pair by its first
+  strip (the Anubis mirrors these to the partner). Turning a section on
+  is refused when `dsp_ressources` shows too few left (one per side).
+  No other EQ or dynamics field (bands, ratios, makeup, link, sidechain)
+  until the user asks.
 - **Feedbacks show only what the Anubis's state holds** (user,
   2026-12-12): no feedback built from the module's own memory of what it
   sent. So snap recall has no "snap loaded" feedback: the unit keeps no

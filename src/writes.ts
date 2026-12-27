@@ -7,6 +7,11 @@
 import {
 	type AnubisModel,
 	type Bus,
+	DYN_BAND_NAMES,
+	DYN_BANDS,
+	DYN_THRESHOLD_MAX,
+	DYN_THRESHOLD_MIN,
+	type DynBand,
 	formatGain,
 	GAIN_MAX,
 	GAIN_MIN,
@@ -119,6 +124,21 @@ const ALLOWED: { path: RegExp; fields: Record<string, FieldCheck> }[] = [
 			lowCut_freq: isIntIn(1, 20000),
 			lock: isBool,
 		},
+	},
+	{
+		// A channel input's EQ or dynamics section on or off
+		path: /^\$\._oem_ui_process_engine\.music\.mixer\.inputs\[\?\(@\.id==\d+\)\]\[0\]\.(eq|dynamics)$/,
+		fields: { enabled: isBool },
+	},
+	{
+		// The compressor band: in or out, threshold
+		path: /^\$\._oem_ui_process_engine\.music\.mixer\.inputs\[\?\(@\.id==\d+\)\]\[0\]\.dynamics\.dynamics_bands\[2\]$/,
+		fields: { bypass: isBool, threshold: isIntIn(DYN_THRESHOLD_MIN.comp, DYN_THRESHOLD_MAX) },
+	},
+	{
+		// The limiter band: in or out, threshold
+		path: /^\$\._oem_ui_process_engine\.music\.mixer\.inputs\[\?\(@\.id==\d+\)\]\[0\]\.dynamics\.dynamics_bands\[3\]$/,
+		fields: { bypass: isBool, threshold: isIntIn(DYN_THRESHOLD_MIN.lim, DYN_THRESHOLD_MAX) },
 	},
 ]
 
@@ -791,5 +811,108 @@ export function recallSnap(model: AnubisModel, stripId: number, category: SnapCa
 		path: RECALL_SNAP_PATH,
 		value: { category, id: snapId, path: `${MIXER_PATH}.inputs[?(@.id==${stripId})][0].${category}` },
 		confirmed: () => true,
+	}
+}
+
+/**
+ * A channel whose effect section the web UI shows: a music or DAW input
+ * strip, a linked pair by its first strip (the Anubis mirrors EQ and
+ * dynamics changes to the other side), with EQ and dynamics in the state
+ */
+function processingChannel(model: AnubisModel, stripId: number) {
+	id(stripId, 'strip')
+	const strip = model.strip(stripId)
+	if (!strip) throw new WriteRefused(`There is no strip ${stripId} in the mixer`)
+	if (!model.snapStrips().some((s) => s.id === stripId)) {
+		throw new WriteRefused(
+			strip.collapsedLink && !strip.isPairLeader
+				? `Strip ${stripId} (${strip.name}) is the hidden half of a linked pair`
+				: `${strip.name} has no EQ or dynamics (only music and DAW inputs; strip type ${strip.type})`,
+		)
+	}
+	const processing = model.processing(stripId)
+	if (!processing) throw new WriteRefused(`${strip.name} has no EQ or dynamics in the state`)
+	const pair = strip.partnerId !== null
+	return { strip, processing, pair, label: `${strip.name}${pair ? ' (linked pair)' : ''}` }
+}
+
+function inputPath(stripId: number): string {
+	return `${MIXER_PATH}.inputs[?(@.id==${stripId})][0]`
+}
+
+export type ChannelSection = 'eq' | 'dynamics'
+const SECTION_NAMES: Record<ChannelSection, string> = { eq: 'EQ', dynamics: 'dynamics' }
+
+/**
+ * A channel's EQ or dynamics on or off, as the section's on button does.
+ * Turning one on takes a block of the mixer's DSP for each side: refused
+ * when the Anubis reports too few left.
+ */
+export function channelSection(model: AnubisModel, stripId: number, section: ChannelSection, set: OnOff): Write | null {
+	if (section !== 'eq' && section !== 'dynamics') throw new WriteRefused(`${String(section)} isn't EQ or dynamics`)
+	const { processing, pair, label } = processingChannel(model, stripId)
+	const current = processing[section]
+	const on = set === 'toggle' ? !current : set === 'on'
+	if (on === current) return null
+	const free = section === 'eq' ? model.freeEqs : model.freeDynamics
+	if (on && free !== null && free < (pair ? 2 : 1)) {
+		throw new WriteRefused(`${label}: the mixer has no ${SECTION_NAMES[section]} left to turn on (${free} free)`)
+	}
+	return {
+		description: `${label} ${SECTION_NAMES[section]} ${on ? 'on' : 'off'}`,
+		control: `strip ${stripId} ${section} enabled`,
+		path: `${inputPath(stripId)}.${section}`,
+		value: { enabled: on },
+		confirmed: (m) => m.processing(stripId)?.[section] === on,
+	}
+}
+
+function dynBand(band: DynBand): DynBand {
+	if (band !== 'comp' && band !== 'lim') throw new WriteRefused(`${String(band)} isn't the compressor or limiter`)
+	return band
+}
+
+/**
+ * A channel's compressor or limiter in or out, as the band's button in the
+ * dynamics section does (it writes the band's `bypass`). The band only
+ * acts while the channel's dynamics are on.
+ */
+export function dynamicsBandOn(model: AnubisModel, stripId: number, band: DynBand, set: OnOff): Write | null {
+	const b = dynBand(band)
+	const { processing, label } = processingChannel(model, stripId)
+	const current = processing[b].on
+	const on = set === 'toggle' ? !current : set === 'on'
+	if (on === current) return null
+	return {
+		description: `${label} ${DYN_BAND_NAMES[b].toLowerCase()} ${on ? 'in' : 'out'}`,
+		control: `strip ${stripId} dynamics band ${b} bypass`,
+		path: `${inputPath(stripId)}.dynamics.dynamics_bands[${DYN_BANDS[b]}]`,
+		value: { bypass: !on },
+		confirmed: (m) => m.processing(stripId)?.[b].on === on,
+	}
+}
+
+/**
+ * Set or step a channel's compressor or limiter threshold, in dB, kept in
+ * the web UI's range (compressor −96…0 dB, limiter −144…0 dB), to tenths.
+ */
+export function dynamicsThreshold(
+	model: AnubisModel,
+	stripId: number,
+	band: DynBand,
+	change: LevelChange,
+): Write | null {
+	const b = dynBand(band)
+	const { processing, label } = processingChannel(model, stripId)
+	const current = processing[b].threshold
+	const wanted = 'to' in change ? levelStep(change.to) : current + levelStep(change.by)
+	const threshold = Math.min(DYN_THRESHOLD_MAX, Math.max(DYN_THRESHOLD_MIN[b], wanted))
+	if (threshold === current) return null
+	return {
+		description: `${label} ${DYN_BAND_NAMES[b].toLowerCase()} threshold ${(threshold / 10).toFixed(1)} dB`,
+		control: `strip ${stripId} dynamics band ${b} threshold`,
+		path: `${inputPath(stripId)}.dynamics.dynamics_bands[${DYN_BANDS[b]}]`,
+		value: { threshold },
+		confirmed: (m) => m.processing(stripId)?.[b].threshold === threshold,
 	}
 }

@@ -9,13 +9,17 @@ import {
 	soundIdChoices,
 	stripChoices,
 } from './feedbacks.js'
-import { INPUT_MODES } from './model.js'
+import { DYN_BAND_NAMES, type DynBand, INPUT_MODES } from './model.js'
 import {
 	busButton,
 	busMaster,
 	busRef,
 	busSoundId,
+	type ChannelSection,
+	channelSection,
 	cueToMonitors,
+	dynamicsBandOn,
+	dynamicsThreshold,
 	identify,
 	monitorsToCue,
 	monitorsToCueAll,
@@ -81,6 +85,10 @@ export type ActionsSchema = {
 	talk_cue_button: { options: { bus: number } & TalkButtonOptions }
 	talk_all_button: { options: TalkButtonOptions }
 	snap_recall: { options: { snap: string; strip: number } }
+	channel_section: { options: { strip: number; section: ChannelSection; set: OnOff } }
+	channel_dyn_band: { options: { strip: number; band: DynBand; set: OnOff } }
+	channel_dyn_threshold: { options: { strip: number; band: DynBand; db: number } }
+	channel_dyn_threshold_step: { options: { strip: number; band: DynBand; db: number } }
 }
 
 type TalkButtonOptions = { event: TalkEvent; hold: number }
@@ -115,6 +123,14 @@ const TALK_BUTTON = [
 		max: 5000,
 	} as const,
 ]
+
+const SECTIONS: DropdownChoice<ChannelSection>[] = [
+	{ id: 'eq', label: 'EQ' },
+	{ id: 'dynamics', label: 'Dynamics' },
+]
+
+const BANDS: DropdownChoice<DynBand>[] = (['comp', 'lim'] as const).map((id) => ({ id, label: DYN_BAND_NAMES[id] }))
+const BAND_OPTION = { type: 'dropdown', id: 'band', label: 'Band', choices: BANDS, default: 'comp' } as const
 
 const LEVEL = { label: 'Level (dB)', default: 0, min: -144.5, max: 6 }
 const LEVEL_STEP = { label: 'Step (dB)', default: 1, min: -150, max: 150 }
@@ -526,6 +542,53 @@ export function UpdateActions(self: ModuleInstance): void {
 					return
 				}
 				await self.write((m) => recallSnap(m, self.strip(m, o.strip), snap.category, snap.id))
+			},
+		},
+		channel_section: {
+			name: 'Channel: EQ or dynamics on/off',
+			description:
+				"Turns a channel's EQ or dynamics section on or off, as the section's on button does. A linked pair: both sides. Turning one on needs free EQ or dynamics on the mixer",
+			options: [
+				stripOption(withSelected(snapStrips)),
+				{ type: 'dropdown', id: 'section', label: 'Section', choices: SECTIONS, default: 'eq' },
+				onOffOption('On'),
+			],
+			callback: async ({ options: o }) => {
+				await self.write((m) => channelSection(m, self.strip(m, o.strip), o.section, o.set))
+			},
+		},
+		channel_dyn_band: {
+			name: 'Channel: compressor or limiter on/off',
+			description:
+				"Puts a channel's compressor or limiter in or out (the band's bypass). It only acts while the channel's dynamics are on",
+			options: [stripOption(withSelected(snapStrips)), BAND_OPTION, onOffOption('In')],
+			callback: async ({ options: o }) => {
+				await self.write((m) => dynamicsBandOn(m, self.strip(m, o.strip), o.band, o.set))
+			},
+		},
+		channel_dyn_threshold: {
+			name: 'Channel: compressor or limiter threshold',
+			description: "Sets a channel's compressor (-96 to 0 dB) or limiter (-144 to 0 dB) threshold",
+			options: [
+				stripOption(withSelected(snapStrips)),
+				BAND_OPTION,
+				{ type: 'number', id: 'db', label: 'Threshold (dB)', default: -20, min: -144, max: 0, step: 0.1 },
+			],
+			callback: async ({ options: o }) => {
+				await self.write((m) => dynamicsThreshold(m, self.strip(m, o.strip), o.band, { to: Number(o.db) }))
+			},
+		},
+		channel_dyn_threshold_step: {
+			name: 'Channel: compressor or limiter threshold up or down',
+			description:
+				"Moves a channel's compressor or limiter threshold by a number of dB (negative for down), within its range",
+			options: [
+				stripOption(withSelected(snapStrips)),
+				BAND_OPTION,
+				{ type: 'number', id: 'db', label: 'Step (dB)', default: 1, min: -144, max: 144, step: 0.1 },
+			],
+			callback: async ({ options: o }) => {
+				await self.write((m) => dynamicsThreshold(m, self.strip(m, o.strip), o.band, { by: Number(o.db) }))
 			},
 		},
 		talk_input: {

@@ -72,6 +72,15 @@ export function variableDefinitions(
 			defs[`strip_${s.id}_bus${send.bus}_pan`] = { name: `${s.name}: pan on ${bus}` }
 		}
 	}
+	for (const s of model.snapStrips()) {
+		if (!model.processing(s.id)) continue
+		defs[`strip_${s.id}_eq`] = { name: `${s.name}: EQ on` }
+		defs[`strip_${s.id}_dynamics`] = { name: `${s.name}: dynamics on` }
+		defs[`strip_${s.id}_comp`] = { name: `${s.name}: compressor in` }
+		defs[`strip_${s.id}_comp_threshold`] = { name: `${s.name}: compressor threshold (dB)` }
+		defs[`strip_${s.id}_lim`] = { name: `${s.name}: limiter in` }
+		defs[`strip_${s.id}_lim_threshold`] = { name: `${s.name}: limiter threshold (dB)` }
+	}
 	for (const b of model.busses()) {
 		defs[`bus_${b.id}_name`] = { name: `${b.name}: name` }
 		defs[`bus_${b.id}_gain`] = { name: `${b.name}: master level (dB)` }
@@ -155,6 +164,16 @@ export function variableValues(model: AnubisModel, selected: number | null = nul
 			values[`strip_${s.id}_bus${other.bus}_gain`] = formatGain(other.faderGain)
 			values[`strip_${s.id}_bus${other.bus}_pan`] = other.pan
 		}
+	}
+	for (const s of model.snapStrips()) {
+		const p = model.processing(s.id)
+		if (!p) continue
+		values[`strip_${s.id}_eq`] = p.eq
+		values[`strip_${s.id}_dynamics`] = p.dynamics
+		values[`strip_${s.id}_comp`] = p.comp.on
+		values[`strip_${s.id}_comp_threshold`] = (p.comp.threshold / 10).toFixed(1)
+		values[`strip_${s.id}_lim`] = p.lim.on
+		values[`strip_${s.id}_lim_threshold`] = (p.lim.threshold / 10).toFixed(1)
 	}
 	for (const b of model.busses()) {
 		values[`bus_${b.id}_name`] = b.name

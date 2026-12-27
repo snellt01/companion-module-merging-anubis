@@ -16,12 +16,12 @@ feedbacks, controls the mixer's strips (mute, solo, fader, pan), buses
 (master, mute, dim, mono, ref, SoundID profile), talkback (talk to a cue
 bus, talk to all, source), C > M (a cue bus on the monitors), M > C
 (the monitor mix to a cue bus), preamps (input type, gain, 48 V,
-pad/boost, phase, low cut, cut, lock), snap recall onto a channel (EQ,
-dynamics, de-esser) and identify, shows levels, clips and gain
+pad/boost, phase, low cut, cut, lock), a channel's EQ and dynamics
+(on/off, compressor and limiter in or out and threshold), snap recall
+onto a channel (EQ, dynamics, de-esser) and identify, shows levels, clips and gain
 reduction (dynamics and de-esser) of the mixer and the analogue I/O, with
 peak holds, when its meters are turned on (off by default), publishes the
-mixer's inputs in on-screen order, and offers presets. Every action
-except M > C has been tested on a real Anubis (firmware
+mixer's inputs in on-screen order, and offers presets. Every action has been tested on a real Anubis (firmware
 `2.0.0-RL-26Q2-20260605.2`, Music mission), from the module and from
 Companion buttons. Started from
 Bitfocus's `companion-module-template-ts` (commit `e0d42b7`).
@@ -144,6 +144,17 @@ package versions at least three days old.
       pair after a snap recall: the partner takes the snap, but the unit
       sends only its `enabled`, not its new bands, so the module's copy
       keeps the old ones. Nothing the module shows depends on them.
+- [x] Channel processing: EQ and dynamics on/off (`{enabled}` on the
+      input's block; refused when the mixer reports none left), the
+      compressor and limiter in or out (`{bypass}`) and their threshold
+      (`{threshold}` on `dynamics_bands[2]` / `[3]`, set or step, in the
+      web UI's ranges), with a feedback and `strip_<id>_eq`, `_dynamics`,
+      `_comp`, `_lim`, `_comp_threshold`, `_lim_threshold` variables.
+- [x] Test the channel processing actions on a real unit: EQ and
+      dynamics on/off, compressor and limiter in/out and threshold steps
+      (including the stop at 0 dB), from Companion keys and dials on a
+      silent linked pair. The unit and the partner followed every write,
+      and the variables followed within about 55 ms.
 - [ ] Decide whether to read the state again after a snap recall on a
       linked pair, so the stored copy matches the unit.
 - [x] Gain-reduction meters (opt-in connection option, off by default):

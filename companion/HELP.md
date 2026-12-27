@@ -4,7 +4,7 @@ Controls a Merging Anubis in the **Music mission** through its web API:
 mixer faders, mutes, solos and pan, bus master, mute, dim and mono,
 SoundID Reference on the monitor and cue buses, talkback, C > M (a cue
 bus on the monitors) and M > C (the monitor mix to a cue bus), the
-preamps, snap recall onto a channel, and identify. Buttons show the Anubis's current state, whether a
+preamps, a channel's EQ and dynamics on/off, compressor and limiter (in or out, threshold), snap recall onto a channel, and identify. Buttons show the Anubis's current state, whether a
 change was made in Companion, on the unit, in its web UI or over OSC.
 
 Strips, buses and preamps can all be changed from buttons, but only where
@@ -56,6 +56,9 @@ come back, rather than showing the last level as if it were live.
   the monitors.
 - **Cue bus: monitor mix sent to it (M > C)**, and **M > C on for any
   cue bus** (for an M > C ALL button).
+- **Channel: EQ, dynamics, compressor or limiter on**: a channel's EQ
+  or dynamics section is on, or its compressor or limiter is in. A band
+  can be in while the dynamics are off; it then does nothing.
 - **Strip: input disconnected**: the strip's input isn't connected. The
   Anubis then refuses its mute, solo and pan, and its web UI greys them
   out; the strip presets turn grey.
@@ -123,6 +126,10 @@ Numbers in the names are the Anubis's own ids (MIC 1 is 1000, MIC 2 is
   linked pair shows its shared fader, as the Anubis does), `_mute`,
   `_solo`, `_pan` (-100 left to 100 right), all on MIXER, and
   `_connected` (its input is connected)
+- `strip_<id>_eq`, `_dynamics` (the sections are on), `_comp`, `_lim`
+  (the compressor or limiter is in), `_comp_threshold` and
+  `_lim_threshold` (dB): for each channel with an EQ and dynamics
+  section (music and DAW inputs; a linked pair by its first strip)
 - `strip_<id>_bus<bus id>_gain` and `_pan`: the same on each other bus
   the strip is shown on (e.g. `strip_1000_bus3_gain`, MIC 1 on CUE2).
   Pan can differ from bus to bus; on buses where the Anubis links pan
@@ -262,6 +269,16 @@ Numbers in the names are the Anubis's own ids (MIC 1 is 1000, MIC 2 is
   the channel's snap list does. A snap also switches that section on or
   off as it was stored. There is no feedback for which snap is loaded:
   the Anubis doesn't keep track of that.
+- **Channel: EQ or dynamics on/off**: a channel's EQ or dynamics
+  section, as the section's on button does (a linked pair: both sides).
+  Turning one on is refused when the Anubis reports none of that kind
+  left for it.
+- **Channel: compressor or limiter on/off**: puts the band in or out
+  (its bypass), as the band's button in the dynamics section does. It
+  only acts while the channel's dynamics are on.
+- **Channel: compressor or limiter threshold** and **... up or down**:
+  set it in dB, or move it by a step, within the web UI's range
+  (compressor -96 to 0 dB, limiter -144 to 0 dB), to a tenth of a dB.
 - **Anubis: identify**: on, off or toggle, as the web UI's Identify me
   switch: the Anubis shows itself.
 - **Meters: reset peaks**: starts every peak hold and clip indicator of
