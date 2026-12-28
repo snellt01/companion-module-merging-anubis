@@ -9,17 +9,43 @@ import {
 	soundIdChoices,
 	stripChoices,
 } from './feedbacks.js'
-import { DYN_BAND_NAMES, type DynBand, INPUT_MODES } from './model.js'
+import {
+	DYN_BAND_NAMES,
+	DYN_RANGES,
+	DYN_UI_BANDS,
+	type DynBand,
+	type DynParam,
+	EQ_BANDS,
+	EQ_MAX_BANDS,
+	EQ_TYPES,
+	type EqParam,
+	INPUT_MODES,
+} from './model.js'
 import {
 	busButton,
+	busDynAutoMakeup,
+	busDynBandOn,
+	busDynMakeup,
+	busDynOn,
+	busDynParam,
 	busMaster,
 	busRef,
+	busEqBandOn,
+	busEqBandParam,
+	busEqBands,
+	busEqBandType,
+	busEqOn,
 	busSoundId,
-	type ChannelSection,
 	channelSection,
 	cueToMonitors,
+	dynamicsAutoMakeup,
 	dynamicsBandOn,
-	dynamicsThreshold,
+	dynamicsMakeup,
+	dynamicsParam,
+	dynamicsSidechain,
+	eqBandOn,
+	eqBandParam,
+	eqBandType,
 	identify,
 	monitorsToCue,
 	monitorsToCueAll,
@@ -32,6 +58,7 @@ import {
 	type PreampSwitch,
 	preampSwitch,
 	recallSnap,
+	sectionLink,
 	stripFader,
 	stripMute,
 	stripPan,
@@ -85,11 +112,52 @@ export type ActionsSchema = {
 	talk_cue_button: { options: { bus: number } & TalkButtonOptions }
 	talk_all_button: { options: TalkButtonOptions }
 	snap_recall: { options: { snap: string; strip: number } }
-	channel_section: { options: { strip: number; section: ChannelSection; set: OnOff } }
-	channel_dyn_band: { options: { strip: number; band: DynBand; set: OnOff } }
-	channel_dyn_threshold: { options: { strip: number; band: DynBand; db: number } }
-	channel_dyn_threshold_step: { options: { strip: number; band: DynBand; db: number } }
+	eq_on: { options: ChannelSwitchOptions }
+	eq_link: { options: ChannelSwitchOptions }
+	eq_band_in: { options: EqBandOptions & { set: OnOff } }
+	eq_band_type: { options: EqBandOptions & { type: number } }
+	eq_band: { options: EqValueOptions }
+	eq_band_step: { options: EqValueOptions }
+	dyn_on: { options: ChannelSwitchOptions }
+	dyn_link: { options: ChannelSwitchOptions }
+	dyn_makeup: { options: { strip: number; db: number } }
+	dyn_makeup_step: { options: { strip: number; db: number } }
+	dyn_auto_makeup: { options: ChannelSwitchOptions }
+	dyn_key: { options: { strip: number; key: number } }
+	bus_eq_on: { options: BusButtonOptions }
+	bus_eq_band_in: { options: BusEqBandOptions & { set: OnOff } }
+	bus_eq_band_type: { options: BusEqBandOptions & { type: number } }
+	bus_eq_band: { options: BusEqValueOptions }
+	bus_eq_band_step: { options: BusEqValueOptions }
+	bus_eq_bands: { options: { bus: number; change: 'add' | 'remove' } }
+	bus_dyn_on: { options: BusButtonOptions }
+	bus_dyn_makeup: { options: BusLevelOptions }
+	bus_dyn_makeup_step: { options: BusLevelOptions }
+	bus_dyn_auto_makeup: { options: BusButtonOptions }
+} & { [K in `dyn_${UiBand}_in`]: { options: ChannelSwitchOptions } } & {
+	[K in `dyn_${UiBand}` | `dyn_${UiBand}_step`]: { options: DynValueOptions }
+} & { [K in `bus_dyn_${UiBand}_in`]: { options: BusButtonOptions } } & {
+	[K in `bus_dyn_${UiBand}` | `bus_dyn_${UiBand}_step`]: { options: BusDynValueOptions }
 }
+
+/** The dynamics bands the web UI has buttons for (no expander) */
+type UiBand = Exclude<DynBand, 'exp'>
+
+type ChannelSwitchOptions = { strip: number; set: OnOff }
+type EqBandOptions = { strip: number; band: number }
+type EqValues = { param: EqParam; freq: number; gain: number; q: number }
+type EqValueOptions = EqBandOptions & EqValues
+type BusEqBandOptions = { bus: number; band: number }
+type BusEqValueOptions = BusEqBandOptions & EqValues
+type DynValues = {
+	param: DynParam
+	threshold: number
+	ratio: number
+	attack: number
+	release: number
+}
+type DynValueOptions = { strip: number } & DynValues
+type BusDynValueOptions = { bus: number } & DynValues
 
 type TalkButtonOptions = { event: TalkEvent; hold: number }
 
@@ -124,13 +192,43 @@ const TALK_BUTTON = [
 	} as const,
 ]
 
-const SECTIONS: DropdownChoice<ChannelSection>[] = [
-	{ id: 'eq', label: 'EQ' },
-	{ id: 'dynamics', label: 'Dynamics' },
-]
-
-const BANDS: DropdownChoice<DynBand>[] = (['comp', 'lim'] as const).map((id) => ({ id, label: DYN_BAND_NAMES[id] }))
-const BAND_OPTION = { type: 'dropdown', id: 'band', label: 'Band', choices: BANDS, default: 'comp' } as const
+const DYN_BAND_LIST = DYN_UI_BANDS as UiBand[]
+const DYN_PARAM_LABELS: Record<DynParam, string> = {
+	threshold: 'Threshold',
+	ratio: 'Ratio',
+	attack: 'Attack',
+	release: 'Release',
+}
+const EQ_BAND_OPTION = {
+	type: 'dropdown',
+	id: 'band',
+	label: 'Band',
+	choices: Array.from({ length: EQ_BANDS }, (_, i) => ({ id: i + 1, label: `Band ${i + 1}` })),
+	default: 1,
+} as const
+const BUS_EQ_BAND_OPTION = {
+	...EQ_BAND_OPTION,
+	choices: Array.from({ length: EQ_MAX_BANDS }, (_, i) => ({ id: i + 1, label: `Band ${i + 1}` })),
+} as const
+const EQ_TYPE_OPTION = {
+	type: 'dropdown',
+	id: 'type',
+	label: 'Type',
+	choices: EQ_TYPES.map((label, id) => ({ id, label })),
+	default: 2,
+} as const
+const EQ_PARAM_OPTION = {
+	type: 'dropdown',
+	id: 'param',
+	label: 'Setting',
+	choices: [
+		{ id: 'freq', label: 'Frequency' },
+		{ id: 'gain', label: 'Gain' },
+		{ id: 'q', label: 'Q' },
+	] as DropdownChoice<EqParam>[],
+	default: 'freq',
+} as const
+const shownFor = (param: string) => `$(options:param) == '${param}'`
 
 const LEVEL = { label: 'Level (dB)', default: 0, min: -144.5, max: 6 }
 const LEVEL_STEP = { label: 'Step (dB)', default: 1, min: -150, max: 150 }
@@ -202,6 +300,454 @@ export function UpdateActions(self: ModuleInstance): void {
 	const dbOption = (db: typeof LEVEL) => ({ type: 'number', id: 'db', step: 0.1, ...db }) as const
 	const panOption = (pan: { label: string; default: number; min: number; max: number }) =>
 		({ type: 'number', id: 'pan', step: 1, ...pan }) as const
+
+	// A channel's EQ and dynamics, as its effect section in the web UI: music
+	// and DAW inputs, a linked pair by its first strip
+	const channel = () => stripOption(withSelected(snapStrips))
+	const keyChoices = [{ id: -1, label: 'None' }, ...snapStrips]
+	const dynValueOptions = (
+		b: DynBand,
+		step: boolean,
+		target: ReturnType<typeof stripOption> | ReturnType<typeof busOption> = channel(),
+	) => {
+		const r = DYN_RANGES[b]
+		const params = (Object.keys(DYN_PARAM_LABELS) as DynParam[]).filter((p) => r[p])
+		const field = (param: DynParam, label: string, o: { default: number; min: number; max: number; step: number }) =>
+			({ type: 'number', id: param, label, isVisibleExpression: shownFor(param), ...o }) as const
+		return [
+			target,
+			{
+				type: 'dropdown',
+				id: 'param',
+				label: 'Setting',
+				choices: params.map((p) => ({ id: p, label: DYN_PARAM_LABELS[p] })),
+				default: 'threshold',
+			} as const,
+			step
+				? field('threshold', 'Step (dB)', { default: 1, min: -144, max: 144, step: 0.1 })
+				: field('threshold', 'Threshold (dB)', { default: -20, min: r.threshold!.min / 10, max: 0, step: 0.1 }),
+			...(r.ratio
+				? [
+						step
+							? field('ratio', 'Step (knob steps)', { default: 1, min: -100, max: 100, step: 1 })
+							: field('ratio', 'Ratio (n of n:1)', {
+									default: Math.max(1, r.ratio.min),
+									min: Math.ceil(r.ratio.min * 10) / 10,
+									max: r.ratio.max,
+									step: 0.1,
+								}),
+					]
+				: []),
+			step
+				? field('attack', 'Step (knob steps)', { default: 1, min: -100, max: 100, step: 1 })
+				: field('attack', 'Attack (ms)', { default: 10, min: 0.1, max: 200, step: 0.1 }),
+			step
+				? field('release', 'Step (knob steps)', { default: 1, min: -100, max: 100, step: 1 })
+				: field('release', 'Release (ms)', { default: 200, min: r.release!.min / 1000, max: 2000, step: 1 }),
+		]
+	}
+	const eqValueOptions = (step: boolean) =>
+		[
+			channel(),
+			EQ_BAND_OPTION,
+			EQ_PARAM_OPTION,
+			step
+				? {
+						type: 'number',
+						id: 'freq',
+						label: 'Step (knob steps)',
+						default: 1,
+						min: -100,
+						max: 100,
+						step: 1,
+						isVisibleExpression: shownFor('freq'),
+					}
+				: {
+						type: 'number',
+						id: 'freq',
+						label: 'Frequency (Hz)',
+						default: 1000,
+						min: 20,
+						max: 20000,
+						step: 1,
+						isVisibleExpression: shownFor('freq'),
+					},
+			step
+				? {
+						type: 'number',
+						id: 'gain',
+						label: 'Step (dB)',
+						default: 0.5,
+						min: -48,
+						max: 48,
+						step: 0.1,
+						isVisibleExpression: shownFor('gain'),
+					}
+				: {
+						type: 'number',
+						id: 'gain',
+						label: 'Gain (dB)',
+						default: 0,
+						min: -24,
+						max: 24,
+						step: 0.1,
+						isVisibleExpression: shownFor('gain'),
+					},
+			step
+				? {
+						type: 'number',
+						id: 'q',
+						label: 'Step (knob steps)',
+						default: 1,
+						min: -100,
+						max: 100,
+						step: 1,
+						isVisibleExpression: shownFor('q'),
+					}
+				: {
+						type: 'number',
+						id: 'q',
+						label: 'Q',
+						default: 10,
+						min: 1,
+						max: 100,
+						step: 1,
+						isVisibleExpression: shownFor('q'),
+					},
+		] as const
+	const dynValue = (o: DynValues) => Number(o[o.param])
+	const eqValue = (o: EqValues) => Number(o[o.param])
+	// A bus's EQ: every bus has one; MIXER, MIXER-ALT and the cue buses can have up to 12 bands
+	const busEqActions = () => {
+		const eqBusses = busses.filter((b) => model?.busEq(b.id))
+		const moreBandBusses = eqBusses.filter((b) => model?.busEq(b.id)?.moreBands)
+		const busEqValueOptions = (step: boolean) => [
+			busOption(eqBusses),
+			BUS_EQ_BAND_OPTION,
+			...eqValueOptions(step).slice(2),
+		]
+		return {
+			bus_eq_on: {
+				name: 'Bus EQ: on/off',
+				description:
+					"Turns a bus's EQ on or off, as the section's on button does. Turning it on needs two free EQs on the mixer",
+				options: [busOption(eqBusses), onOffOption('On')],
+				callback: async ({ options: o }: { options: BusButtonOptions }) => {
+					await self.write((m) => busEqOn(m, Number(o.bus), o.set))
+				},
+			},
+			bus_eq_band_in: {
+				name: 'Bus EQ: band in/out',
+				description:
+					"Puts one of a bus's EQ bands (1–12, as many as it has) in or out. Only while the EQ is on, as in the web UI",
+				options: [busOption(eqBusses), BUS_EQ_BAND_OPTION, onOffOption('In')],
+				callback: async ({ options: o }: { options: BusEqBandOptions & { set: OnOff } }) => {
+					await self.write((m) => busEqBandOn(m, Number(o.bus), Number(o.band), o.set))
+				},
+			},
+			bus_eq_band_type: {
+				name: 'Bus EQ: band type',
+				description: 'Sets a bus EQ band to low cut, low shelf, peak, high shelf or high cut. Only while the EQ is on',
+				options: [busOption(eqBusses), BUS_EQ_BAND_OPTION, EQ_TYPE_OPTION],
+				callback: async ({ options: o }: { options: BusEqBandOptions & { type: number } }) => {
+					await self.write((m) => busEqBandType(m, Number(o.bus), Number(o.band), Number(o.type)))
+				},
+			},
+			bus_eq_band: {
+				name: 'Bus EQ: band frequency, gain or Q',
+				description:
+					"Sets a bus EQ band's frequency (20–20000 Hz), gain (±24 dB; not on a cut) or Q (1–100; peak bands only), as its knobs send them. Only while the EQ is on",
+				options: busEqValueOptions(false),
+				callback: async ({ options: o }: { options: BusEqValueOptions }) => {
+					await self.write((m) => busEqBandParam(m, Number(o.bus), Number(o.band), o.param, { to: eqValue(o) }))
+				},
+			},
+			bus_eq_band_step: {
+				name: 'Bus EQ: band frequency, gain or Q up or down',
+				description:
+					"Moves a bus EQ band's frequency or Q in steps along the web UI knob's log scale (100 for its whole travel), or its gain in dB; negative for down. Only while the EQ is on",
+				options: busEqValueOptions(true),
+				callback: async ({ options: o }: { options: BusEqValueOptions }) => {
+					await self.write((m) => busEqBandParam(m, Number(o.bus), Number(o.band), o.param, { by: eqValue(o) }))
+				},
+			},
+			bus_eq_bands: {
+				name: 'Bus EQ: add or remove bands',
+				description:
+					"Adds four bands to a bus's EQ (up to 12: flat peaks, as ADD BANDS does) or removes its last four (down to 4). MIXER, MIXER-ALT and the cue buses only, while the EQ is on",
+				options: [
+					busOption(moreBandBusses),
+					{
+						type: 'dropdown',
+						id: 'change',
+						label: 'Change',
+						choices: [
+							{ id: 'add', label: 'Add four bands' },
+							{ id: 'remove', label: 'Remove the last four bands' },
+						],
+						default: 'add',
+					} as const,
+				],
+				callback: async ({ options: o }: { options: { bus: number; change: 'add' | 'remove' } }) => {
+					await self.write((m) => busEqBands(m, Number(o.bus), o.change))
+				},
+			},
+		}
+	}
+	// A bus's dynamics: the buses the web UI has BUS DYNAMICS for, and the DYNAMICS bus (always on)
+	const busDynActions = () => {
+		const dynBusses = busses.filter((b) => model?.busDynamics(b.id))
+		const switchableBusses = dynBusses.filter((b) => !model?.busDynamics(b.id)?.alwaysOn)
+		const bus = () => busOption(dynBusses)
+		const bands = Object.fromEntries(
+			DYN_BAND_LIST.flatMap((b) => {
+				const name = `Bus Dynamics (${DYN_BAND_NAMES[b]})`
+				const word = DYN_BAND_NAMES[b].toLowerCase()
+				const settings = DYN_RANGES[b].ratio ? 'threshold, ratio, attack or release' : 'threshold, attack or release'
+				return [
+					[
+						`bus_dyn_${b}_in`,
+						{
+							name: `${name}: in/out`,
+							description: `Puts a bus's ${word} in or out (the band's bypass). Only while the bus's dynamics are on, as in the web UI`,
+							options: [bus(), onOffOption('In')],
+							callback: async ({ options: o }: { options: BusButtonOptions }) => {
+								await self.write((m) => busDynBandOn(m, Number(o.bus), b, o.set))
+							},
+						},
+					],
+					[
+						`bus_dyn_${b}`,
+						{
+							name: `${name}: ${settings}`,
+							description: `Sets a bus's ${word} ${settings}, within the web UI's range. Only while the dynamics are on (ratio, attack and release: while the ${word} is in)`,
+							options: dynValueOptions(b, false, bus()),
+							callback: async ({ options: o }: { options: BusDynValueOptions }) => {
+								await self.write((m) => busDynParam(m, Number(o.bus), b, o.param, { to: dynValue(o) }))
+							},
+						},
+					],
+					[
+						`bus_dyn_${b}_step`,
+						{
+							name: `${name}: ${settings} up or down`,
+							description: `Moves a bus's ${word} ${settings} (negative for down: threshold in dB; ratio, attack and release in steps along the web UI knob's log scale, 100 for its whole travel)`,
+							options: dynValueOptions(b, true, bus()),
+							callback: async ({ options: o }: { options: BusDynValueOptions }) => {
+								await self.write((m) => busDynParam(m, Number(o.bus), b, o.param, { by: dynValue(o) }))
+							},
+						},
+					],
+				]
+			}),
+		)
+		return {
+			bus_dyn_on: {
+				name: 'Bus Dynamics (Global): on/off',
+				description:
+					"Turns a bus's dynamics on or off, as the section's on button does. Turning them on needs two free dynamics on the mixer. Not the DYNAMICS bus: its dynamics are always on",
+				options: [busOption(switchableBusses), onOffOption('On')],
+				callback: async ({ options: o }: { options: BusButtonOptions }) => {
+					await self.write((m) => busDynOn(m, Number(o.bus), o.set))
+				},
+			},
+			bus_dyn_makeup: {
+				name: 'Bus Dynamics (Global): makeup gain',
+				description: "Sets a bus's makeup gain (−36 to +36 dB). Only while its dynamics are on, as in the web UI",
+				options: [
+					bus(),
+					{ type: 'number', id: 'db', label: 'Makeup (dB)', default: 0, min: -36, max: 36, step: 0.1 } as const,
+				],
+				callback: async ({ options: o }: { options: BusLevelOptions }) => {
+					await self.write((m) => busDynMakeup(m, Number(o.bus), { to: Number(o.db) }))
+				},
+			},
+			bus_dyn_makeup_step: {
+				name: 'Bus Dynamics (Global): makeup gain up or down',
+				description: "Moves a bus's makeup gain by a number of dB (negative for down), within −36…+36 dB",
+				options: [
+					bus(),
+					{ type: 'number', id: 'db', label: 'Step (dB)', default: 1, min: -72, max: 72, step: 0.1 } as const,
+				],
+				callback: async ({ options: o }: { options: BusLevelOptions }) => {
+					await self.write((m) => busDynMakeup(m, Number(o.bus), { by: Number(o.db) }))
+				},
+			},
+			bus_dyn_auto_makeup: {
+				name: 'Bus Dynamics (Global): auto makeup on/off',
+				description:
+					'Turns automatic makeup on or off for a bus: the Anubis then sets the makeup gain itself. Only while the dynamics are on',
+				options: [bus(), onOffOption('On')],
+				callback: async ({ options: o }: { options: BusButtonOptions }) => {
+					await self.write((m) => busDynAutoMakeup(m, Number(o.bus), o.set))
+				},
+			},
+			...bands,
+		}
+	}
+	const processingActions = () => {
+		const bands = Object.fromEntries(
+			DYN_BAND_LIST.flatMap((b) => {
+				const name = `Dynamics (${DYN_BAND_NAMES[b]})`
+				const settings = DYN_RANGES[b].ratio ? 'threshold, ratio, attack or release' : 'threshold, attack or release'
+				return [
+					[
+						`dyn_${b}_in`,
+						{
+							name: `${name}: in/out`,
+							description: `Puts a channel's ${DYN_BAND_NAMES[b].toLowerCase()} in or out (the band's bypass). It only acts while the channel's dynamics are on`,
+							options: [channel(), onOffOption('In')],
+							callback: async ({ options: o }: { options: ChannelSwitchOptions }) => {
+								await self.write((m) => dynamicsBandOn(m, self.strip(m, o.strip), b, o.set))
+							},
+						},
+					],
+					[
+						`dyn_${b}`,
+						{
+							name: `${name}: ${settings}`,
+							description: `Sets a channel's ${DYN_BAND_NAMES[b].toLowerCase()} ${settings}, within the web UI's range`,
+							options: dynValueOptions(b, false),
+							callback: async ({ options: o }: { options: DynValueOptions }) => {
+								await self.write((m) => dynamicsParam(m, self.strip(m, o.strip), b, o.param, { to: dynValue(o) }))
+							},
+						},
+					],
+					[
+						`dyn_${b}_step`,
+						{
+							name: `${name}: ${settings} up or down`,
+							description: `Moves a channel's ${DYN_BAND_NAMES[b].toLowerCase()} ${settings} (negative for down: threshold in dB; ratio, attack and release in steps along the web UI knob's log scale, 100 for its whole travel)`,
+							options: dynValueOptions(b, true),
+							callback: async ({ options: o }: { options: DynValueOptions }) => {
+								await self.write((m) => dynamicsParam(m, self.strip(m, o.strip), b, o.param, { by: dynValue(o) }))
+							},
+						},
+					],
+				]
+			}),
+		)
+		return {
+			eq_on: {
+				name: 'EQ: on/off',
+				description:
+					"Turns a channel's EQ on or off, as the section's on button does. A linked pair: both sides. Turning it on needs free EQ on the mixer",
+				options: [channel(), onOffOption('On')],
+				callback: async ({ options: o }: { options: ChannelSwitchOptions }) => {
+					await self.write((m) => channelSection(m, self.strip(m, o.strip), 'eq', o.set))
+				},
+			},
+			eq_link: {
+				name: 'EQ: link (linked pair)',
+				description: "Links a linked pair's EQ (one EQ for both sides), as the section's link button does",
+				options: [channel(), onOffOption('Linked')],
+				callback: async ({ options: o }: { options: ChannelSwitchOptions }) => {
+					await self.write((m) => sectionLink(m, self.strip(m, o.strip), 'eq', o.set))
+				},
+			},
+			eq_band_in: {
+				name: 'EQ: band in/out',
+				description: "Puts one of a channel's four EQ bands in or out (the band's bypass)",
+				options: [channel(), EQ_BAND_OPTION, onOffOption('In')],
+				callback: async ({ options: o }: { options: EqBandOptions & { set: OnOff } }) => {
+					await self.write((m) => eqBandOn(m, self.strip(m, o.strip), Number(o.band), o.set))
+				},
+			},
+			eq_band_type: {
+				name: 'EQ: band type',
+				description: 'Sets an EQ band to low cut, low shelf, peak, high shelf or high cut',
+				options: [channel(), EQ_BAND_OPTION, EQ_TYPE_OPTION],
+				callback: async ({ options: o }: { options: EqBandOptions & { type: number } }) => {
+					await self.write((m) => eqBandType(m, self.strip(m, o.strip), Number(o.band), Number(o.type)))
+				},
+			},
+			eq_band: {
+				name: 'EQ: band frequency, gain or Q',
+				description: "Sets an EQ band's frequency (20–20000 Hz), gain (±24 dB) or Q (1–100), as its knobs send them",
+				options: eqValueOptions(false),
+				callback: async ({ options: o }: { options: EqValueOptions }) => {
+					await self.write((m) => eqBandParam(m, self.strip(m, o.strip), Number(o.band), o.param, { to: eqValue(o) }))
+				},
+			},
+			eq_band_step: {
+				name: 'EQ: band frequency, gain or Q up or down',
+				description:
+					"Moves an EQ band's frequency or Q in steps along the web UI knob's log scale (100 for its whole travel), or its gain in dB; negative for down",
+				options: eqValueOptions(true),
+				callback: async ({ options: o }: { options: EqValueOptions }) => {
+					await self.write((m) => eqBandParam(m, self.strip(m, o.strip), Number(o.band), o.param, { by: eqValue(o) }))
+				},
+			},
+			dyn_on: {
+				name: 'Dynamics (Global): on/off',
+				description:
+					"Turns a channel's dynamics on or off, as the section's on button does. A linked pair: both sides. Turning them on needs free dynamics on the mixer",
+				options: [channel(), onOffOption('On')],
+				callback: async ({ options: o }: { options: ChannelSwitchOptions }) => {
+					await self.write((m) => channelSection(m, self.strip(m, o.strip), 'dynamics', o.set))
+				},
+			},
+			dyn_link: {
+				name: 'Dynamics (Global): link (linked pair)',
+				description: "Links a linked pair's dynamics (both sides react together), as the section's link button does",
+				options: [channel(), onOffOption('Linked')],
+				callback: async ({ options: o }: { options: ChannelSwitchOptions }) => {
+					await self.write((m) => sectionLink(m, self.strip(m, o.strip), 'dynamics', o.set))
+				},
+			},
+			dyn_makeup: {
+				name: 'Dynamics (Global): makeup gain',
+				description: "Sets a channel's makeup gain (−36 to +36 dB). Only while its dynamics are on, as in the web UI",
+				options: [
+					channel(),
+					{ type: 'number', id: 'db', label: 'Makeup (dB)', default: 0, min: -36, max: 36, step: 0.1 } as const,
+				],
+				callback: async ({ options: o }: { options: { strip: number; db: number } }) => {
+					await self.write((m) => dynamicsMakeup(m, self.strip(m, o.strip), { to: Number(o.db) }))
+				},
+			},
+			dyn_makeup_step: {
+				name: 'Dynamics (Global): makeup gain up or down',
+				description: "Moves a channel's makeup gain by a number of dB (negative for down), within −36…+36 dB",
+				options: [
+					channel(),
+					{ type: 'number', id: 'db', label: 'Step (dB)', default: 1, min: -72, max: 72, step: 0.1 } as const,
+				],
+				callback: async ({ options: o }: { options: { strip: number; db: number } }) => {
+					await self.write((m) => dynamicsMakeup(m, self.strip(m, o.strip), { by: Number(o.db) }))
+				},
+			},
+			dyn_auto_makeup: {
+				name: 'Dynamics (Global): auto makeup on/off',
+				description:
+					'Turns automatic makeup on or off: the Anubis then sets the makeup gain itself. Only while the dynamics are on',
+				options: [channel(), onOffOption('On')],
+				callback: async ({ options: o }: { options: ChannelSwitchOptions }) => {
+					await self.write((m) => dynamicsAutoMakeup(m, self.strip(m, o.strip), o.set))
+				},
+			},
+			dyn_key: {
+				name: 'Dynamics (Global): key (sidechain) input',
+				description:
+					"Sets the input that drives a channel's dynamics, or none. As in the web UI, only inputs whose dynamics are on",
+				options: [
+					channel(),
+					{
+						type: 'dropdown',
+						id: 'key',
+						label: 'Key input',
+						choices: keyChoices,
+						default: -1,
+						allowCustom: true,
+					} as const,
+				],
+				callback: async ({ options: o }: { options: { strip: number; key: number } }) => {
+					await self.write((m) => dynamicsSidechain(m, self.strip(m, o.strip), Number(o.key)))
+				},
+			},
+			...bands,
+		}
+	}
 
 	self.setActionDefinitions({
 		refresh: {
@@ -544,53 +1090,9 @@ export function UpdateActions(self: ModuleInstance): void {
 				await self.write((m) => recallSnap(m, self.strip(m, o.strip), snap.category, snap.id))
 			},
 		},
-		channel_section: {
-			name: 'Channel: EQ or dynamics on/off',
-			description:
-				"Turns a channel's EQ or dynamics section on or off, as the section's on button does. A linked pair: both sides. Turning one on needs free EQ or dynamics on the mixer",
-			options: [
-				stripOption(withSelected(snapStrips)),
-				{ type: 'dropdown', id: 'section', label: 'Section', choices: SECTIONS, default: 'eq' },
-				onOffOption('On'),
-			],
-			callback: async ({ options: o }) => {
-				await self.write((m) => channelSection(m, self.strip(m, o.strip), o.section, o.set))
-			},
-		},
-		channel_dyn_band: {
-			name: 'Channel: compressor or limiter on/off',
-			description:
-				"Puts a channel's compressor or limiter in or out (the band's bypass). It only acts while the channel's dynamics are on",
-			options: [stripOption(withSelected(snapStrips)), BAND_OPTION, onOffOption('In')],
-			callback: async ({ options: o }) => {
-				await self.write((m) => dynamicsBandOn(m, self.strip(m, o.strip), o.band, o.set))
-			},
-		},
-		channel_dyn_threshold: {
-			name: 'Channel: compressor or limiter threshold',
-			description: "Sets a channel's compressor (-96 to 0 dB) or limiter (-144 to 0 dB) threshold",
-			options: [
-				stripOption(withSelected(snapStrips)),
-				BAND_OPTION,
-				{ type: 'number', id: 'db', label: 'Threshold (dB)', default: -20, min: -144, max: 0, step: 0.1 },
-			],
-			callback: async ({ options: o }) => {
-				await self.write((m) => dynamicsThreshold(m, self.strip(m, o.strip), o.band, { to: Number(o.db) }))
-			},
-		},
-		channel_dyn_threshold_step: {
-			name: 'Channel: compressor or limiter threshold up or down',
-			description:
-				"Moves a channel's compressor or limiter threshold by a number of dB (negative for down), within its range",
-			options: [
-				stripOption(withSelected(snapStrips)),
-				BAND_OPTION,
-				{ type: 'number', id: 'db', label: 'Step (dB)', default: 1, min: -144, max: 144, step: 0.1 },
-			],
-			callback: async ({ options: o }) => {
-				await self.write((m) => dynamicsThreshold(m, self.strip(m, o.strip), o.band, { by: Number(o.db) }))
-			},
-		},
+		...processingActions(),
+		...busEqActions(),
+		...busDynActions(),
 		talk_input: {
 			name: 'Talkback: source',
 			description: "Sets the talkback's input, as TALK INPUT in a strip's menu does (TALK is the built-in talk mic)",

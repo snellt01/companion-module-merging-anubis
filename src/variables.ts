@@ -1,6 +1,18 @@
 import type { CompanionVariableDefinitions, CompanionVariableValues } from '@companion-module/base'
 import type ModuleInstance from './main.js'
-import { type AnubisModel, formatGain, INPUT_MODES } from './model.js'
+import {
+	type AnubisModel,
+	type ChannelProcessing,
+	DYN_BANDS,
+	type DynamicsState,
+	DYN_RANGES,
+	type DynBand,
+	EQ_BANDS,
+	EQ_MAX_BANDS,
+	EQ_TYPES,
+	formatGain,
+	INPUT_MODES,
+} from './model.js'
 import type { DynamicsBlock, LevelMeter } from './meters.js'
 import { selectedInput } from './selection.js'
 
@@ -74,12 +86,7 @@ export function variableDefinitions(
 	}
 	for (const s of model.snapStrips()) {
 		if (!model.processing(s.id)) continue
-		defs[`strip_${s.id}_eq`] = { name: `${s.name}: EQ on` }
-		defs[`strip_${s.id}_dynamics`] = { name: `${s.name}: dynamics on` }
-		defs[`strip_${s.id}_comp`] = { name: `${s.name}: compressor in` }
-		defs[`strip_${s.id}_comp_threshold`] = { name: `${s.name}: compressor threshold (dB)` }
-		defs[`strip_${s.id}_lim`] = { name: `${s.name}: limiter in` }
-		defs[`strip_${s.id}_lim_threshold`] = { name: `${s.name}: limiter threshold (dB)` }
+		Object.assign(defs, processingDefinitions(s.id, s.name))
 	}
 	for (const b of model.busses()) {
 		defs[`bus_${b.id}_name`] = { name: `${b.name}: name` }
@@ -89,6 +96,23 @@ export function variableDefinitions(
 		defs[`bus_${b.id}_mono`] = { name: `${b.name}: mono` }
 		if (b.hasTalk) defs[`bus_${b.id}_talk`] = { name: `${b.name}: talkback on` }
 		if (b.hasCueToMonitors) defs[`bus_${b.id}_mon_to_cue`] = { name: `${b.name}: M > C on` }
+		const eq = model.busEq(b.id)
+		if (eq) {
+			defs[`bus_${b.id}_eq`] = { name: `${b.name}: EQ on` }
+			defs[`bus_${b.id}_eq_bands`] = { name: `${b.name}: EQ bands (4, 8 or 12)` }
+			for (let n = 1; n <= (eq.moreBands ? EQ_MAX_BANDS : EQ_BANDS); n++) {
+				defs[`bus_${b.id}_eq${n}`] = { name: `${b.name}: EQ band ${n} in` }
+				defs[`bus_${b.id}_eq${n}_type`] = { name: `${b.name}: EQ band ${n} type` }
+				defs[`bus_${b.id}_eq${n}_freq`] = { name: `${b.name}: EQ band ${n} frequency (Hz)` }
+				defs[`bus_${b.id}_eq${n}_gain`] = { name: `${b.name}: EQ band ${n} gain (dB)` }
+				defs[`bus_${b.id}_eq${n}_q`] = { name: `${b.name}: EQ band ${n} Q` }
+			}
+		}
+		if (model.busDynamics(b.id)) {
+			const d = (key: string, what: string) => (defs[`bus_${b.id}_${key}`] = { name: `${b.name}: ${what}` })
+			d('dynamics', 'dynamics on')
+			dynamicsDefinitions(d)
+		}
 		if (b.hasSoundId) {
 			defs[`bus_${b.id}_soundid`] = { name: `${b.name}: SoundID profile (empty when off)` }
 			defs[`bus_${b.id}_soundid_target`] = { name: `${b.name}: SoundID target mode` }
@@ -168,12 +192,7 @@ export function variableValues(model: AnubisModel, selected: number | null = nul
 	for (const s of model.snapStrips()) {
 		const p = model.processing(s.id)
 		if (!p) continue
-		values[`strip_${s.id}_eq`] = p.eq
-		values[`strip_${s.id}_dynamics`] = p.dynamics
-		values[`strip_${s.id}_comp`] = p.comp.on
-		values[`strip_${s.id}_comp_threshold`] = (p.comp.threshold / 10).toFixed(1)
-		values[`strip_${s.id}_lim`] = p.lim.on
-		values[`strip_${s.id}_lim_threshold`] = (p.lim.threshold / 10).toFixed(1)
+		Object.assign(values, processingValues(model, s.id, p))
 	}
 	for (const b of model.busses()) {
 		values[`bus_${b.id}_name`] = b.name
@@ -183,6 +202,26 @@ export function variableValues(model: AnubisModel, selected: number | null = nul
 		values[`bus_${b.id}_mono`] = b.mono
 		if (b.hasTalk) values[`bus_${b.id}_talk`] = b.talking
 		if (b.hasCueToMonitors) values[`bus_${b.id}_mon_to_cue`] = b.monitorsToCue
+		const eq = model.busEq(b.id)
+		if (eq) {
+			values[`bus_${b.id}_eq`] = eq.on
+			values[`bus_${b.id}_eq_bands`] = eq.bands.length
+			// blank for a band the EQ doesn't have (yet)
+			for (let n = 1; n <= (eq.moreBands ? EQ_MAX_BANDS : EQ_BANDS); n++) {
+				const band = eq.bands[n - 1]
+				values[`bus_${b.id}_eq${n}`] = band?.on ?? false
+				values[`bus_${b.id}_eq${n}_type`] = band ? (EQ_TYPES[band.type] ?? String(band.type)) : ''
+				values[`bus_${b.id}_eq${n}_freq`] = band ? Math.round(band.freq) : ''
+				values[`bus_${b.id}_eq${n}_gain`] = band ? band.gain.toFixed(1) : ''
+				values[`bus_${b.id}_eq${n}_q`] = band ? Number(band.q.toFixed(1)) : ''
+			}
+		}
+		const dyn = model.busDynamics(b.id)
+		if (dyn) {
+			const v = (key: string, value: string | number | boolean) => (values[`bus_${b.id}_${key}`] = value)
+			v('dynamics', dyn.on)
+			dynamicsValues(v, dyn)
+		}
 		if (b.hasSoundId) {
 			const profile = model.soundIdProfiles?.find((p) => p.id === b.soundId)
 			values[`bus_${b.id}_soundid`] = b.soundId === -1 ? '' : (profile?.name ?? String(b.soundId))
@@ -205,5 +244,84 @@ export function variableValues(model: AnubisModel, selected: number | null = nul
 		values[`preamp_${p.inputId}_cut`] = p.cut
 		values[`preamp_${p.inputId}_lock`] = p.lock
 	}
+	return values
+}
+
+const BAND_WORDS: Record<DynBand, string> = { gate: 'gate', exp: 'expander', comp: 'compressor', lim: 'limiter' }
+
+/** A channel's EQ and dynamics variables: strip_<id>_… */
+function processingDefinitions(id: number, name: string): Record<string, { name: string }> {
+	const defs: Record<string, { name: string }> = {}
+	const d = (key: string, what: string) => (defs[`strip_${id}_${key}`] = { name: `${name}: ${what}` })
+	d('eq', 'EQ on')
+	d('eq_link', 'EQ linked')
+	for (let n = 1; n <= EQ_BANDS; n++) {
+		d(`eq${n}`, `EQ band ${n} in`)
+		d(`eq${n}_type`, `EQ band ${n} type`)
+		d(`eq${n}_freq`, `EQ band ${n} frequency (Hz)`)
+		d(`eq${n}_gain`, `EQ band ${n} gain (dB)`)
+		d(`eq${n}_q`, `EQ band ${n} Q`)
+	}
+	d('dynamics', 'dynamics on')
+	d('dyn_link', 'dynamics linked')
+	d('key', 'dynamics key input (empty when none)')
+	dynamicsDefinitions(d)
+	return defs
+}
+
+/** A dynamics section's makeup and band variables, a channel's or a bus's (`d` adds the prefix) */
+function dynamicsDefinitions(d: (key: string, what: string) => void): void {
+	d('makeup', 'dynamics makeup gain (dB)')
+	d('auto_makeup', 'dynamics auto makeup on')
+	for (const b of Object.keys(DYN_BANDS) as DynBand[]) {
+		const w = BAND_WORDS[b]
+		d(b, `${w} in`)
+		d(`${b}_threshold`, `${w} threshold (dB)`)
+		if (DYN_RANGES[b].ratio) d(`${b}_ratio`, `${w} ratio (n of n:1)`)
+		d(`${b}_attack`, `${w} attack (ms)`)
+		d(`${b}_release`, `${w} release (ms)`)
+	}
+}
+
+function dynamicsValues(v: (key: string, value: string | number | boolean) => void, s: DynamicsState): void {
+	v('makeup', (s.makeup / 10).toFixed(1))
+	v('auto_makeup', s.autoMakeup)
+	for (const b of Object.keys(DYN_BANDS) as DynBand[]) {
+		const band = s[b]
+		v(b, band.on)
+		v(`${b}_threshold`, (band.threshold / 10).toFixed(1))
+		if (DYN_RANGES[b].ratio) v(`${b}_ratio`, Number(band.ratio.toFixed(band.ratio < 0.1 ? 5 : 1)))
+		v(`${b}_attack`, ms(band.attack))
+		v(`${b}_release`, ms(band.release))
+	}
+}
+
+const ms = (us: number) => {
+	const v = us / 1000
+	return v < 10 ? v.toFixed(2) : v < 100 ? v.toFixed(1) : v.toFixed(0)
+}
+
+function processingValues(
+	model: AnubisModel,
+	id: number,
+	p: ChannelProcessing,
+): Record<string, string | number | boolean> {
+	const values: Record<string, string | number | boolean> = {}
+	const v = (key: string, value: string | number | boolean) => (values[`strip_${id}_${key}`] = value)
+	v('eq', p.eq)
+	v('eq_link', p.eqLink)
+	for (let n = 1; n <= EQ_BANDS; n++) {
+		// blank when the state holds no bands
+		const band = p.eqBands[n - 1]
+		v(`eq${n}`, band?.on ?? false)
+		v(`eq${n}_type`, band ? (EQ_TYPES[band.type] ?? String(band.type)) : '')
+		v(`eq${n}_freq`, band ? Math.round(band.freq) : '')
+		v(`eq${n}_gain`, band ? band.gain.toFixed(1) : '')
+		v(`eq${n}_q`, band ? Number(band.q.toFixed(1)) : '')
+	}
+	v('dynamics', p.dynamics)
+	v('dyn_link', p.dynLink)
+	v('key', p.sidechain >= 0 ? (model.strip(p.sidechain)?.name ?? String(p.sidechain)) : '')
+	dynamicsValues(v, { on: p.dynamics, ...p })
 	return values
 }

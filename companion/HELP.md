@@ -4,7 +4,7 @@ Controls a Merging Anubis in the **Music mission** through its web API:
 mixer faders, mutes, solos and pan, bus master, mute, dim and mono,
 SoundID Reference on the monitor and cue buses, talkback, C > M (a cue
 bus on the monitors) and M > C (the monitor mix to a cue bus), the
-preamps, a channel's EQ and dynamics on/off, compressor and limiter (in or out, threshold), snap recall onto a channel, and identify. Buttons show the Anubis's current state, whether a
+preamps, a channel's EQ (on/off, link, each band's type, frequency, gain and Q), a channel's dynamics (on/off, link, makeup, auto makeup, key input, and the gate, compressor and limiter: in or out, threshold, ratio, attack, release), a bus's EQ (on/off, up to 12 bands on MIXER, MIXER-ALT and the cue buses) and dynamics (on/off, makeup, auto makeup, gate, compressor, limiter), snap recall onto a channel, and identify. Buttons show the Anubis's current state, whether a
 change was made in Companion, on the unit, in its web UI or over OSC.
 
 Strips, buses and preamps can all be changed from buttons, but only where
@@ -56,9 +56,16 @@ come back, rather than showing the last level as if it were live.
   the monitors.
 - **Cue bus: monitor mix sent to it (M > C)**, and **M > C on for any
   cue bus** (for an M > C ALL button).
-- **Channel: EQ, dynamics, compressor or limiter on**: a channel's EQ
-  or dynamics section is on, or its compressor or limiter is in. A band
-  can be in while the dynamics are off; it then does nothing.
+- **Channel: EQ or dynamics on, linked or in**: a channel's EQ or
+  dynamics section is on or linked, one of its EQ bands or its gate,
+  expander, compressor or limiter is in, auto makeup is on, or a key
+  input is set. A band can be in while its section is off; it then does
+  nothing.
+- **Bus EQ: on, or a band in**: a bus's EQ is on, or one of its bands
+  (1–12) is in. A band the EQ doesn't have is never in.
+- **Bus dynamics: on, a band in, or auto makeup**: a bus's dynamics are
+  on, its gate, expander, compressor or limiter is in, or auto makeup is
+  on (every bus but REVERB; the DYNAMICS bus is always on).
 - **Strip: input disconnected**: the strip's input isn't connected. The
   Anubis then refuses its mute, solo and pan, and its web UI greys them
   out; the strip presets turn grey.
@@ -126,10 +133,19 @@ Numbers in the names are the Anubis's own ids (MIC 1 is 1000, MIC 2 is
   linked pair shows its shared fader, as the Anubis does), `_mute`,
   `_solo`, `_pan` (-100 left to 100 right), all on MIXER, and
   `_connected` (its input is connected)
-- `strip_<id>_eq`, `_dynamics` (the sections are on), `_comp`, `_lim`
-  (the compressor or limiter is in), `_comp_threshold` and
-  `_lim_threshold` (dB): for each channel with an EQ and dynamics
-  section (music and DAW inputs; a linked pair by its first strip)
+- For each channel with an EQ and dynamics section (music and DAW
+  inputs; a linked pair by its first strip):
+  - EQ: `strip_<id>_eq` (on), `_eq_link`, and for bands 1–4
+    `_eq<n>` (in), `_eq<n>_type`, `_eq<n>_freq` (Hz), `_eq<n>_gain` (dB),
+    `_eq<n>_q`
+  - Dynamics: `strip_<id>_dynamics` (on), `_dyn_link`, `_makeup` (dB),
+    `_auto_makeup`, `_key` (the key input's name, empty when none)
+  - Each band, `gate`, `exp`, `comp`, `lim`: `strip_<id>_<band>` (in),
+    `_<band>_threshold` (dB), `_<band>_attack` and `_<band>_release`
+    (ms), and `_exp_ratio`, `_comp_ratio` (n of n:1)
+- For each bus with dynamics (every bus but REVERB): `bus_<id>_dynamics` (on), `_makeup` (dB), `_auto_makeup`, and
+  for each band as for a channel (`bus_<id>_comp`,
+  `bus_<id>_comp_threshold`, `bus_<id>_comp_ratio`, ...)
 - `strip_<id>_bus<bus id>_gain` and `_pan`: the same on each other bus
   the strip is shown on (e.g. `strip_1000_bus3_gain`, MIC 1 on CUE2).
   Pan can differ from bus to bus; on buses where the Anubis links pan
@@ -139,6 +155,11 @@ Numbers in the names are the Anubis's own ids (MIC 1 is 1000, MIC 2 is
   `_talk` on cue buses with a TALK button, and on monitor and cue buses
   `_soundid` (the SoundID profile's name, empty when off) and
   `_soundid_target` (its target mode: Flat, Custom or TranslationCheck)
+- Each bus's EQ: `bus_<id>_eq` (on), `_eq_bands` (how many: 4, 8 or 12),
+  and for each band it can have (12 on MIXER, MIXER-ALT and the cue
+  buses, 4 on the others) `_eq<n>` (in), `_eq<n>_type`, `_eq<n>_freq`
+  (Hz), `_eq<n>_gain` (dB), `_eq<n>_q`; blank for a band it doesn't
+  have yet
 - `talk_input` (the talkback source's strip name) and `talk_input_id`
   (its ID; 998 is the built-in talk mic)
 - `cue_on_monitors`: the cue bus on the monitors by C > M, empty when none
@@ -269,16 +290,72 @@ Numbers in the names are the Anubis's own ids (MIC 1 is 1000, MIC 2 is
   the channel's snap list does. A snap also switches that section on or
   off as it was stored. There is no feedback for which snap is loaded:
   the Anubis doesn't keep track of that.
-- **Channel: EQ or dynamics on/off**: a channel's EQ or dynamics
-  section, as the section's on button does (a linked pair: both sides).
-  Turning one on is refused when the Anubis reports none of that kind
-  left for it.
-- **Channel: compressor or limiter on/off**: puts the band in or out
-  (its bypass), as the band's button in the dynamics section does. It
-  only acts while the channel's dynamics are on.
-- **Channel: compressor or limiter threshold** and **... up or down**:
-  set it in dB, or move it by a step, within the web UI's range
-  (compressor -96 to 0 dB, limiter -144 to 0 dB), to a tenth of a dB.
+- **A channel's EQ and dynamics**, named by section as in the web UI.
+  Each acts on a music or DAW input (a linked pair by its first strip;
+  the Anubis applies it to both sides) and keeps to the web UI's ranges
+  and resolution. The "set" and "up or down" actions are separate; an up
+  or down step is negative for down.
+  - **EQ: on/off**, **EQ: link (linked pair)**, **EQ: band in/out**,
+    **EQ: band type** (low cut, low shelf, peak, high shelf, high cut),
+    **EQ: band frequency, gain or Q** and **... up or down**: frequency
+    20–20000 Hz, gain ±24 dB to 0.1 (under ±0.1
+    is 0), Q 1–100.
+  - **Dynamics (Global)**: **on/off**, **link (linked pair)**, **makeup
+    gain** and **... up or down** (±36 dB), **auto makeup on/off** (the
+    Anubis then sets the makeup itself), **key (sidechain) input** (any
+    other input whose dynamics are on, or none). Makeup and auto makeup
+    only while the dynamics are on, as in the web UI.
+  - **Dynamics (Gate)**, **(Compressor)**, **(Limiter)**:
+    **in/out** (the band's bypass; it only acts while the dynamics are
+    on), and **threshold, ratio, attack or release** and **... up or
+    down**. Thresholds: gate and limiter -144 to 0 dB, compressor -96 to
+    0 dB. Ratio (n of n:1): compressor 1 to 32, one decimal; the gate's
+    (1:32) and limiter's (32:1) are fixed. Attack 0.1–200 ms; release up
+    to 2 s, from 12 ms (gate), 11 ms (compressor) or 50 ms (limiter).
+    Attack and release up or down move in knob steps. The web UI has no
+    expander control, so neither has the module: the expander's state
+    still shows in the feedback and variables.
+  - **Knob steps:** frequency, Q, ratio, attack and release are
+    logarithmic knobs in the web UI. Their "up or down" actions move
+    along that same scale: 100 steps cover the knob's whole travel, so
+    one step is a small, even-feeling move anywhere in the range (always
+    at least one unit: 1 Hz, 0.1 of ratio, 1 µs). Thresholds and gains
+    step in dB.
+  - **Only what the web UI lets you change at the time**: an EQ band's
+    controls only while the EQ is on; no gain on a low or high cut, a Q
+    only on a peak band; the dynamics' makeup, key input and band in/out
+    only while the dynamics are on; ratio, attack and release only while
+    that band is in too (its threshold can be set while it's out). The
+    module refuses the rest, as the web UI greys them out.
+  - Turning EQ or dynamics on is refused when the Anubis reports none of
+    that kind left for it. Buttons made with 0.3.0's "Channel: …"
+    processing actions are moved to these when the module updates.
+- **A bus's EQ** (every bus has one; buses have no EQ link):
+  - **Bus EQ: on/off** (needs two free EQs on the mixer: a bus is
+    stereo), **Bus EQ: band in/out**, **Bus EQ: band type**, **Bus EQ:
+    band frequency, gain or Q** and **... up or down**, for bands 1–12,
+    as many as the bus has; ranges, steps and rules as for a channel.
+  - **Bus EQ: add or remove bands**: MIXER, MIXER-ALT and the cue buses
+    can have 4, 8 or 12 bands, as the EQ's bands menu (ADD BANDS 5–8,
+    9–12; REMOVE BANDS). Added bands are flat peaks (Q 10) spread across
+    the range as the web UI places them; removing takes the last four.
+    Only while that bus's EQ is on. Each four bands take two of the
+    mixer's EQs (a 12-band bus EQ takes six): adding is refused with fewer
+    than two free, and turning a bus EQ on with fewer than it needs.
+- **A bus's dynamics** (every bus but REVERB, as the web UI; buses have
+  no link or key input). The DYNAMICS bus (parallel processing) is always
+  on, as in the web UI: its settings can be changed, not its on/off (mute
+  its return strip instead). Some of its stored settings sit outside the
+  knobs' ranges (an attack of 0.00 ms): a step up brings them into range,
+  a step down does nothing.
+  - **Bus Dynamics (Global)**: **on/off**, **makeup gain** and **... up
+    or down**, **auto makeup on/off**.
+  - **Bus Dynamics (Gate)**, **(Compressor)**, **(Limiter)**: **in/out**,
+    **threshold, ratio, attack or release** and **... up or down**, with
+    the same ranges, knob steps and rules as a channel's.
+  - Turning a bus's dynamics on takes two of the mixer's dynamics and one
+    of its post-FX master gains (five in all, so five buses at most):
+    refused, as in the web UI, when either has run out.
 - **Anubis: identify**: on, off or toggle, as the web UI's Identify me
   switch: the Anubis shows itself.
 - **Meters: reset peaks**: starts every peak hold and clip indicator of

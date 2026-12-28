@@ -16,12 +16,15 @@ feedbacks, controls the mixer's strips (mute, solo, fader, pan), buses
 (master, mute, dim, mono, ref, SoundID profile), talkback (talk to a cue
 bus, talk to all, source), C > M (a cue bus on the monitors), M > C
 (the monitor mix to a cue bus), preamps (input type, gain, 48 V,
-pad/boost, phase, low cut, cut, lock), a channel's EQ and dynamics
-(on/off, compressor and limiter in or out and threshold), snap recall
+pad/boost, phase, low cut, cut, lock), a channel's EQ (on/off, link,
+each band's type, frequency, gain, Q, in/out) and dynamics (on/off, link,
+makeup, auto makeup, key input; gate, compressor and limiter in/out,
+threshold, ratio, attack, release), a bus's EQ (up to 12 bands) and
+dynamics, snap recall
 onto a channel (EQ, dynamics, de-esser) and identify, shows levels, clips and gain
 reduction (dynamics and de-esser) of the mixer and the analogue I/O, with
 peak holds, when its meters are turned on (off by default), publishes the
-mixer's inputs in on-screen order, and offers presets. Every action has been tested on a real Anubis (firmware
+mixer's inputs in on-screen order, and offers presets. Every action up to 0.3.0 has been tested on a real Anubis (firmware
 `2.0.0-RL-26Q2-20260605.2`, Music mission), from the module and from
 Companion buttons. Started from
 Bitfocus's `companion-module-template-ts` (commit `e0d42b7`).
@@ -120,8 +123,11 @@ package versions at least three days old.
       a real unit when the API was decoded).
 - [x] M > C and M > C ALL (the monitor mix to a cue bus), written to the
       cue bus's first return strip as the web UI does.
-- [ ] Test M > C and M > C ALL on a real unit: on and off, and that M > C
+- [x] Test M > C and M > C ALL on a real unit: on and off, and that M > C
       on the cue bus C > M has put on the monitors takes it off them.
+      Done 2026-12-12 with the module's own code, all three cases as
+      intended (`device-decoding/merging-anubis-companion.md`, and the
+      web-api doc after the M > C description).
 - [x] Publish the mixer's inputs as shown (on-screen order, linked pairs
       once, short names) as variables, so pages can follow the Anubis.
 - [x] Step through the inputs: a module-side selected input (▲ / ▼
@@ -155,6 +161,57 @@ package versions at least three days old.
       (including the stop at 0 dB), from Companion keys and dials on a
       silent linked pair. The unit and the partner followed every write,
       and the variables followed within about 55 ms.
+- [x] All of a channel's EQ and dynamics settings the web UI has (0.4.0),
+      as categorised actions (EQ, Dynamics (Global / Gate / Compressor /
+      Limiter); the Expander actions were taken out again, see bus
+      dynamics below), with the feedback and variables; 0.3.0's
+      four processing actions are moved by an upgrade script. Links and
+      a linked pair's key input are written to both sides, as the web UI
+      does. A send's `solo_safe` is left out: the web UI never writes it.
+      Frequency, Q, ratio, attack and release step along the web UI
+      knob's own log scale (100 steps for its whole travel), and are
+      rounded as the knob rounds them.
+- [x] Test the 0.4.0 EQ and dynamics settings on a real unit, on a silent
+      linked pair, each change undone: every setting set and stepped,
+      every write confirmed, the web server answering after each, and the
+      unit's state the same as before afterwards. Found there: the Anubis
+      stores ratios as 32-bit floats (4.2 reads back as 4.1999998), which
+      the module now compares within a tolerance.
+- [x] Bus EQ (0.4.0, user 2026-12-14: "add up to 12 bands"): every bus's
+      EQ on/off and its bands' in/out, type, frequency, gain and Q, and on
+      MIXER, MIXER-ALT and the cue buses ADD / REMOVE BANDS (4, 8 or 12),
+      sent as the web UI sends it (the whole band list, the kept bands
+      unchanged); feedback and variables. Every EQ and dynamics action now
+      also keeps to what the web UI lets you change at the time (band
+      controls only while the section is on, no gain on a cut, Q only on a
+      peak, ratio/attack/release only while the band is in).
+- [x] Test bus EQ, and ADD / REMOVE BANDS, on a real unit: on an unused
+      cue bus, every setting and 4 → 8 → 12 → 4 bands, each write
+      confirmed and the unit's state the same as before afterwards. Each
+      four bands take two of the mixer's EQs, so adding needs two free.
+- [x] Bus dynamics (0.4.0, user 2026-12-14: "add bus compression"): on
+      every bus but REVERB, as the web UI (the DYNAMICS bus: settings
+      only, it's always on; user: "Yes include it"): on/off, makeup, auto makeup, and the gate,
+      compressor and limiter in/out, threshold, ratio, attack, release;
+      feedback and variables. Turning them on needs two free dynamics and
+      a post-FX master gain, as in the web UI. The expander's writes were
+      taken out, for channels too: the web UI has no expander control.
+- [x] Test bus dynamics on a real unit: on an unused cue bus, every
+      setting set and stepped, each write confirmed, the web server
+      answering after each, and the unit's state the same as before
+      afterwards. A bus's dynamics take two of the mixer's dynamics and
+      one of its five post-FX master gains. The DYNAMICS bus: only its
+      compressor threshold stepped and put back (its attack, release and
+      ratio are stored outside the web UI's ranges, so they couldn't be
+      put back).
+- [ ] Check what units the DYNAMICS bus stores its attack and release in
+      (it holds 2 and 200, outside the web UI's µs ranges): turn its
+      attack knob in the web UI once, with nothing playing, and read back
+      the stored value.
+- [ ] De-esser controls (on/off, link, threshold, range, frequency, Q,
+      split, listen), only on a unit with Merging's de-esser licence
+      (`deesser_authorized`), as the web UI shows it. Snap recall already
+      covers de-esser snaps there.
 - [ ] Decide whether to read the state again after a snap recall on a
       linked pair, so the stored copy matches the unit.
 - [x] Gain-reduction meters (opt-in connection option, off by default):

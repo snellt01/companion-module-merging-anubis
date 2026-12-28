@@ -251,7 +251,38 @@
 							"remote": false
 						},
 						"eq": {
-							"enabled": false
+							"enabled": false,
+							"linked": false,
+							"eq_bands": [
+								{
+									"type": 2,
+									"freq": 63,
+									"gain": 0,
+									"Q": 10,
+									"bypass": false
+								},
+								{
+									"type": 2,
+									"freq": 250,
+									"gain": 0,
+									"Q": 10,
+									"bypass": false
+								},
+								{
+									"type": 2,
+									"freq": 1000,
+									"gain": 0,
+									"Q": 10,
+									"bypass": false
+								},
+								{
+									"type": 2,
+									"freq": 4000,
+									"gain": 0,
+									"Q": 10,
+									"bypass": false
+								}
+							]
 						},
 						"dynamics": {
 							"enabled": false,
@@ -284,7 +315,11 @@
 									"release": 50000,
 									"bypass": true
 								}
-							]
+							],
+							"gain": 0,
+							"auto_gain": false,
+							"linked": false,
+							"dynamics_sidechain": -1
 						},
 						"deesser": {
 							"enabled": false
@@ -311,7 +346,38 @@
 							"remote": false
 						},
 						"eq": {
-							"enabled": false
+							"enabled": false,
+							"linked": false,
+							"eq_bands": [
+								{
+									"type": 2,
+									"freq": 63,
+									"gain": 0,
+									"Q": 10,
+									"bypass": false
+								},
+								{
+									"type": 2,
+									"freq": 250,
+									"gain": 0,
+									"Q": 10,
+									"bypass": false
+								},
+								{
+									"type": 2,
+									"freq": 1000,
+									"gain": 0,
+									"Q": 10,
+									"bypass": false
+								},
+								{
+									"type": 2,
+									"freq": 4000,
+									"gain": 0,
+									"Q": 10,
+									"bypass": false
+								}
+							]
 						},
 						"dynamics": {
 							"enabled": false,
@@ -344,7 +410,11 @@
 									"release": 50000,
 									"bypass": true
 								}
-							]
+							],
+							"gain": 0,
+							"auto_gain": false,
+							"linked": false,
+							"dynamics_sidechain": -1
 						},
 						"deesser": {
 							"enabled": false
@@ -372,7 +442,38 @@
 							"linked": true
 						},
 						"eq": {
-							"enabled": false
+							"enabled": false,
+							"linked": true,
+							"eq_bands": [
+								{
+									"type": 2,
+									"freq": 63,
+									"gain": 0,
+									"Q": 10,
+									"bypass": false
+								},
+								{
+									"type": 2,
+									"freq": 250,
+									"gain": 0,
+									"Q": 10,
+									"bypass": false
+								},
+								{
+									"type": 2,
+									"freq": 1000,
+									"gain": 0,
+									"Q": 10,
+									"bypass": false
+								},
+								{
+									"type": 2,
+									"freq": 4000,
+									"gain": 0,
+									"Q": 10,
+									"bypass": false
+								}
+							]
 						},
 						"dynamics": {
 							"enabled": false,
@@ -405,7 +506,11 @@
 									"release": 50000,
 									"bypass": true
 								}
-							]
+							],
+							"gain": 0,
+							"auto_gain": false,
+							"linked": true,
+							"dynamics_sidechain": -1
 						},
 						"deesser": {
 							"enabled": false
@@ -433,7 +538,38 @@
 							"linked": true
 						},
 						"eq": {
-							"enabled": false
+							"enabled": false,
+							"linked": true,
+							"eq_bands": [
+								{
+									"type": 2,
+									"freq": 63,
+									"gain": 0,
+									"Q": 10,
+									"bypass": false
+								},
+								{
+									"type": 2,
+									"freq": 250,
+									"gain": 0,
+									"Q": 10,
+									"bypass": false
+								},
+								{
+									"type": 2,
+									"freq": 1000,
+									"gain": 0,
+									"Q": 10,
+									"bypass": false
+								},
+								{
+									"type": 2,
+									"freq": 4000,
+									"gain": 0,
+									"Q": 10,
+									"bypass": false
+								}
+							]
 						},
 						"dynamics": {
 							"enabled": false,
@@ -466,7 +602,11 @@
 									"release": 50000,
 									"bypass": true
 								}
-							]
+							],
+							"gain": 0,
+							"auto_gain": false,
+							"linked": true,
+							"dynamics_sidechain": -1
 						},
 						"deesser": {
 							"enabled": false
@@ -494,7 +634,38 @@
 							"linked": true
 						},
 						"eq": {
-							"enabled": false
+							"enabled": false,
+							"linked": true,
+							"eq_bands": [
+								{
+									"type": 2,
+									"freq": 63,
+									"gain": 0,
+									"Q": 10,
+									"bypass": false
+								},
+								{
+									"type": 1,
+									"freq": 120,
+									"gain": -3.5,
+									"Q": 7,
+									"bypass": false
+								},
+								{
+									"type": 2,
+									"freq": 1000,
+									"gain": 0,
+									"Q": 10,
+									"bypass": false
+								},
+								{
+									"type": 2,
+									"freq": 4000,
+									"gain": 0,
+									"Q": 10,
+									"bypass": false
+								}
+							]
 						},
 						"dynamics": {
 							"enabled": false,
@@ -527,7 +698,11 @@
 									"release": 50000,
 									"bypass": false
 								}
-							]
+							],
+							"gain": 30,
+							"auto_gain": false,
+							"linked": true,
+							"dynamics_sidechain": -1
 						},
 						"deesser": {
 							"enabled": false
@@ -555,7 +730,38 @@
 							"linked": true
 						},
 						"eq": {
-							"enabled": false
+							"enabled": false,
+							"linked": true,
+							"eq_bands": [
+								{
+									"type": 2,
+									"freq": 63,
+									"gain": 0,
+									"Q": 10,
+									"bypass": false
+								},
+								{
+									"type": 1,
+									"freq": 120,
+									"gain": -3.5,
+									"Q": 7,
+									"bypass": false
+								},
+								{
+									"type": 2,
+									"freq": 1000,
+									"gain": 0,
+									"Q": 10,
+									"bypass": false
+								},
+								{
+									"type": 2,
+									"freq": 4000,
+									"gain": 0,
+									"Q": 10,
+									"bypass": false
+								}
+							]
 						},
 						"dynamics": {
 							"enabled": false,
@@ -588,7 +794,11 @@
 									"release": 50000,
 									"bypass": false
 								}
-							]
+							],
+							"gain": 30,
+							"auto_gain": false,
+							"linked": true,
+							"dynamics_sidechain": -1
 						},
 						"deesser": {
 							"enabled": false
@@ -615,7 +825,38 @@
 							"remote": false
 						},
 						"eq": {
-							"enabled": false
+							"enabled": false,
+							"linked": false,
+							"eq_bands": [
+								{
+									"type": 2,
+									"freq": 63,
+									"gain": 0,
+									"Q": 10,
+									"bypass": false
+								},
+								{
+									"type": 2,
+									"freq": 250,
+									"gain": 0,
+									"Q": 10,
+									"bypass": false
+								},
+								{
+									"type": 2,
+									"freq": 1000,
+									"gain": 0,
+									"Q": 10,
+									"bypass": false
+								},
+								{
+									"type": 2,
+									"freq": 4000,
+									"gain": 0,
+									"Q": 10,
+									"bypass": false
+								}
+							]
 						},
 						"dynamics": {
 							"enabled": false,
@@ -648,7 +889,11 @@
 									"release": 50000,
 									"bypass": true
 								}
-							]
+							],
+							"gain": 0,
+							"auto_gain": false,
+							"linked": false,
+							"dynamics_sidechain": -1
 						},
 						"deesser": {
 							"enabled": false
@@ -2355,7 +2600,83 @@
 						"dim": false,
 						"downmix": false,
 						"soundid_profile": -1,
-						"cue_to_monitoring": -1
+						"cue_to_monitoring": -1,
+						"eq": {
+							"id": 0,
+							"enabled": false,
+							"remote": false,
+							"band_id": -1,
+							"band_param_id": -1,
+							"eq_bands": [
+								{
+									"gain": 0,
+									"freq": 63,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								},
+								{
+									"gain": 0,
+									"freq": 250,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								},
+								{
+									"gain": 0,
+									"freq": 1000,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								},
+								{
+									"gain": 0,
+									"freq": 4000,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								}
+							]
+						},
+						"dynamics": {
+							"id": 0,
+							"enabled": false,
+							"gain": 0,
+							"auto_gain": false,
+							"remote": false,
+							"linked": true,
+							"dynamics_sidechain": -1,
+							"dynamics_bands": [
+								{
+									"threshold": -600,
+									"ratio": 0,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": false
+								},
+								{
+									"threshold": -400,
+									"ratio": 1,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": true
+								},
+								{
+									"threshold": -200,
+									"ratio": 4,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": false
+								},
+								{
+									"threshold": 0,
+									"ratio": 32,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": false
+								}
+							]
+						}
 					},
 					{
 						"id": 1,
@@ -2378,7 +2699,83 @@
 						"dim": false,
 						"downmix": false,
 						"soundid_profile": 757008898,
-						"cue_to_monitoring": -1
+						"cue_to_monitoring": -1,
+						"eq": {
+							"id": 1,
+							"enabled": true,
+							"remote": false,
+							"band_id": -1,
+							"band_param_id": -1,
+							"eq_bands": [
+								{
+									"gain": 0,
+									"freq": 24.99698638916016,
+									"Q": 10,
+									"type": 0,
+									"bypass": false
+								},
+								{
+									"gain": 0,
+									"freq": 250,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								},
+								{
+									"gain": 0,
+									"freq": 1000,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								},
+								{
+									"gain": 0,
+									"freq": 4000,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								}
+							]
+						},
+						"dynamics": {
+							"id": 1,
+							"enabled": false,
+							"gain": 0,
+							"auto_gain": false,
+							"remote": false,
+							"linked": true,
+							"dynamics_sidechain": -1,
+							"dynamics_bands": [
+								{
+									"threshold": -600,
+									"ratio": 0,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": false
+								},
+								{
+									"threshold": -400,
+									"ratio": 1,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": true
+								},
+								{
+									"threshold": -200,
+									"ratio": 4,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": false
+								},
+								{
+									"threshold": 0,
+									"ratio": 32,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": false
+								}
+							]
+						}
 					},
 					{
 						"id": 2,
@@ -2406,7 +2803,83 @@
 						"dim": false,
 						"downmix": false,
 						"soundid_profile": 757008898,
-						"cue_to_monitoring": -1
+						"cue_to_monitoring": -1,
+						"eq": {
+							"id": 2,
+							"enabled": false,
+							"remote": false,
+							"band_id": -1,
+							"band_param_id": -1,
+							"eq_bands": [
+								{
+									"gain": 0,
+									"freq": 63,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								},
+								{
+									"gain": 0,
+									"freq": 250,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								},
+								{
+									"gain": 0,
+									"freq": 1000,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								},
+								{
+									"gain": 0,
+									"freq": 4000,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								}
+							]
+						},
+						"dynamics": {
+							"id": 2,
+							"enabled": false,
+							"gain": 0,
+							"auto_gain": false,
+							"remote": false,
+							"linked": true,
+							"dynamics_sidechain": -1,
+							"dynamics_bands": [
+								{
+									"threshold": -600,
+									"ratio": 0,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": false
+								},
+								{
+									"threshold": -400,
+									"ratio": 1,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": true
+								},
+								{
+									"threshold": -200,
+									"ratio": 4,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": false
+								},
+								{
+									"threshold": 0,
+									"ratio": 32,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": false
+								}
+							]
+						}
 					},
 					{
 						"id": 3,
@@ -2431,7 +2904,83 @@
 						"pan_linked": true,
 						"main_mix_post_fader": false,
 						"main_mix_post_mute": false,
-						"soundid_profile": -1
+						"soundid_profile": -1,
+						"eq": {
+							"id": 3,
+							"enabled": false,
+							"remote": false,
+							"band_id": -1,
+							"band_param_id": -1,
+							"eq_bands": [
+								{
+									"gain": 0,
+									"freq": 63,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								},
+								{
+									"gain": 0,
+									"freq": 250,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								},
+								{
+									"gain": 0,
+									"freq": 1000,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								},
+								{
+									"gain": 0,
+									"freq": 4000,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								}
+							]
+						},
+						"dynamics": {
+							"id": 3,
+							"enabled": false,
+							"gain": 0,
+							"auto_gain": false,
+							"remote": false,
+							"linked": true,
+							"dynamics_sidechain": -1,
+							"dynamics_bands": [
+								{
+									"threshold": -600,
+									"ratio": 0,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": false
+								},
+								{
+									"threshold": -400,
+									"ratio": 1,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": true
+								},
+								{
+									"threshold": -200,
+									"ratio": 4,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": false
+								},
+								{
+									"threshold": 0,
+									"ratio": 32,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": false
+								}
+							]
+						}
 					},
 					{
 						"id": 4,
@@ -2456,7 +3005,83 @@
 						"pan_linked": true,
 						"main_mix_post_fader": false,
 						"main_mix_post_mute": false,
-						"soundid_profile": -1
+						"soundid_profile": -1,
+						"eq": {
+							"id": 4,
+							"enabled": false,
+							"remote": false,
+							"band_id": -1,
+							"band_param_id": -1,
+							"eq_bands": [
+								{
+									"gain": 0,
+									"freq": 63,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								},
+								{
+									"gain": 0,
+									"freq": 250,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								},
+								{
+									"gain": 0,
+									"freq": 1000,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								},
+								{
+									"gain": 0,
+									"freq": 4000,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								}
+							]
+						},
+						"dynamics": {
+							"id": 4,
+							"enabled": false,
+							"gain": 0,
+							"auto_gain": false,
+							"remote": false,
+							"linked": true,
+							"dynamics_sidechain": -1,
+							"dynamics_bands": [
+								{
+									"threshold": -600,
+									"ratio": 0,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": false
+								},
+								{
+									"threshold": -400,
+									"ratio": 1,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": true
+								},
+								{
+									"threshold": -200,
+									"ratio": 4,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": false
+								},
+								{
+									"threshold": 0,
+									"ratio": 32,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": false
+								}
+							]
+						}
 					},
 					{
 						"id": 5,
@@ -2481,7 +3106,111 @@
 						"pan_linked": true,
 						"main_mix_post_fader": false,
 						"main_mix_post_mute": false,
-						"soundid_profile": -1
+						"soundid_profile": -1,
+						"eq": {
+							"id": 5,
+							"enabled": true,
+							"remote": false,
+							"band_id": -1,
+							"band_param_id": -1,
+							"eq_bands": [
+								{
+									"gain": 0,
+									"freq": 63,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								},
+								{
+									"gain": 0,
+									"freq": 250,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								},
+								{
+									"gain": 0,
+									"freq": 1000,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								},
+								{
+									"gain": 0,
+									"freq": 4000,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								},
+								{
+									"gain": 0,
+									"freq": 162.37976320958225,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								},
+								{
+									"gain": 0,
+									"freq": 843.75,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								},
+								{
+									"gain": 0,
+									"freq": 4384.25,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								},
+								{
+									"gain": -2.5,
+									"freq": 12000.0,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								}
+							]
+						},
+						"dynamics": {
+							"id": 5,
+							"enabled": false,
+							"gain": 0,
+							"auto_gain": false,
+							"remote": false,
+							"linked": true,
+							"dynamics_sidechain": -1,
+							"dynamics_bands": [
+								{
+									"threshold": -600,
+									"ratio": 0,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": false
+								},
+								{
+									"threshold": -400,
+									"ratio": 1,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": true
+								},
+								{
+									"threshold": -200,
+									"ratio": 4,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": false
+								},
+								{
+									"threshold": 0,
+									"ratio": 32,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": false
+								}
+							]
+						}
 					},
 					{
 						"id": 6,
@@ -2506,7 +3235,83 @@
 						"pan_linked": true,
 						"main_mix_post_fader": false,
 						"main_mix_post_mute": false,
-						"soundid_profile": -1
+						"soundid_profile": -1,
+						"eq": {
+							"id": 6,
+							"enabled": false,
+							"remote": false,
+							"band_id": -1,
+							"band_param_id": -1,
+							"eq_bands": [
+								{
+									"gain": 0,
+									"freq": 63,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								},
+								{
+									"gain": 0,
+									"freq": 250,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								},
+								{
+									"gain": 0,
+									"freq": 1000,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								},
+								{
+									"gain": 0,
+									"freq": 4000,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								}
+							]
+						},
+						"dynamics": {
+							"id": 6,
+							"enabled": false,
+							"gain": 0,
+							"auto_gain": false,
+							"remote": false,
+							"linked": true,
+							"dynamics_sidechain": -1,
+							"dynamics_bands": [
+								{
+									"threshold": -600,
+									"ratio": 0,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": false
+								},
+								{
+									"threshold": -400,
+									"ratio": 1,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": true
+								},
+								{
+									"threshold": -200,
+									"ratio": 4,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": false
+								},
+								{
+									"threshold": 0,
+									"ratio": 32,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": false
+								}
+							]
+						}
 					},
 					{
 						"id": 7,
@@ -2536,7 +3341,83 @@
 						"_copy_from_bus": -1,
 						"pan_linked": true,
 						"main_mix_post_fader": false,
-						"main_mix_post_mute": false
+						"main_mix_post_mute": false,
+						"eq": {
+							"id": 7,
+							"enabled": false,
+							"remote": false,
+							"band_id": -1,
+							"band_param_id": -1,
+							"eq_bands": [
+								{
+									"gain": 0,
+									"freq": 63,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								},
+								{
+									"gain": 0,
+									"freq": 250,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								},
+								{
+									"gain": 0,
+									"freq": 1000,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								},
+								{
+									"gain": 0,
+									"freq": 4000,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								}
+							]
+						},
+						"dynamics": {
+							"id": 7,
+							"enabled": false,
+							"gain": 0,
+							"auto_gain": false,
+							"remote": false,
+							"linked": true,
+							"dynamics_sidechain": -1,
+							"dynamics_bands": [
+								{
+									"threshold": -600,
+									"ratio": 0,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": false
+								},
+								{
+									"threshold": -400,
+									"ratio": 1,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": true
+								},
+								{
+									"threshold": -200,
+									"ratio": 4,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": false
+								},
+								{
+									"threshold": 0,
+									"ratio": 32,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": false
+								}
+							]
+						}
 					},
 					{
 						"id": 8,
@@ -2554,7 +3435,83 @@
 						"_copy_from_bus": -1,
 						"pan_linked": true,
 						"main_mix_post_fader": false,
-						"main_mix_post_mute": false
+						"main_mix_post_mute": false,
+						"eq": {
+							"id": 8,
+							"enabled": false,
+							"remote": false,
+							"band_id": -1,
+							"band_param_id": -1,
+							"eq_bands": [
+								{
+									"gain": 0,
+									"freq": 63,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								},
+								{
+									"gain": 0,
+									"freq": 250,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								},
+								{
+									"gain": 0,
+									"freq": 1000,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								},
+								{
+									"gain": 0,
+									"freq": 4000,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								}
+							]
+						},
+						"dynamics": {
+							"id": 8,
+							"enabled": false,
+							"gain": 0,
+							"auto_gain": false,
+							"remote": false,
+							"linked": true,
+							"dynamics_sidechain": -1,
+							"dynamics_bands": [
+								{
+									"threshold": -600,
+									"ratio": 0,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": false
+								},
+								{
+									"threshold": -400,
+									"ratio": 1,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": true
+								},
+								{
+									"threshold": -200,
+									"ratio": 4,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": false
+								},
+								{
+									"threshold": 0,
+									"ratio": 32,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": false
+								}
+							]
+						}
 					},
 					{
 						"id": 9,
@@ -2572,7 +3529,83 @@
 						"_copy_from_bus": -1,
 						"pan_linked": true,
 						"main_mix_post_fader": false,
-						"main_mix_post_mute": false
+						"main_mix_post_mute": false,
+						"eq": {
+							"id": 9,
+							"enabled": false,
+							"remote": false,
+							"band_id": -1,
+							"band_param_id": -1,
+							"eq_bands": [
+								{
+									"gain": 0,
+									"freq": 63,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								},
+								{
+									"gain": 0,
+									"freq": 250,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								},
+								{
+									"gain": 0,
+									"freq": 1000,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								},
+								{
+									"gain": 0,
+									"freq": 4000,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								}
+							]
+						},
+						"dynamics": {
+							"id": 9,
+							"enabled": false,
+							"gain": 0,
+							"auto_gain": false,
+							"remote": false,
+							"linked": true,
+							"dynamics_sidechain": -1,
+							"dynamics_bands": [
+								{
+									"threshold": -600,
+									"ratio": 0,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": false
+								},
+								{
+									"threshold": -400,
+									"ratio": 1,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": true
+								},
+								{
+									"threshold": -200,
+									"ratio": 4,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": false
+								},
+								{
+									"threshold": 0,
+									"ratio": 32,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": false
+								}
+							]
+						}
 					},
 					{
 						"id": 10,
@@ -2590,7 +3623,83 @@
 						"_copy_from_bus": -1,
 						"pan_linked": true,
 						"main_mix_post_fader": false,
-						"main_mix_post_mute": false
+						"main_mix_post_mute": false,
+						"eq": {
+							"id": 10,
+							"enabled": false,
+							"remote": false,
+							"band_id": -1,
+							"band_param_id": -1,
+							"eq_bands": [
+								{
+									"gain": 0,
+									"freq": 63,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								},
+								{
+									"gain": 0,
+									"freq": 250,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								},
+								{
+									"gain": 0,
+									"freq": 1000,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								},
+								{
+									"gain": 0,
+									"freq": 4000,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								}
+							]
+						},
+						"dynamics": {
+							"id": 10,
+							"enabled": false,
+							"gain": 0,
+							"auto_gain": false,
+							"remote": false,
+							"linked": true,
+							"dynamics_sidechain": -1,
+							"dynamics_bands": [
+								{
+									"threshold": -600,
+									"ratio": 0,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": false
+								},
+								{
+									"threshold": -400,
+									"ratio": 1,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": true
+								},
+								{
+									"threshold": -200,
+									"ratio": 4,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": false
+								},
+								{
+									"threshold": 0,
+									"ratio": 32,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": false
+								}
+							]
+						}
 					},
 					{
 						"id": 11,
@@ -2608,7 +3717,83 @@
 						"_copy_from_bus": -1,
 						"pan_linked": true,
 						"main_mix_post_fader": false,
-						"main_mix_post_mute": false
+						"main_mix_post_mute": false,
+						"eq": {
+							"id": 11,
+							"enabled": false,
+							"remote": false,
+							"band_id": -1,
+							"band_param_id": -1,
+							"eq_bands": [
+								{
+									"gain": 0,
+									"freq": 63,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								},
+								{
+									"gain": 0,
+									"freq": 250,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								},
+								{
+									"gain": 0,
+									"freq": 1000,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								},
+								{
+									"gain": 0,
+									"freq": 4000,
+									"Q": 10,
+									"type": 2,
+									"bypass": false
+								}
+							]
+						},
+						"dynamics": {
+							"id": 11,
+							"enabled": false,
+							"gain": 0,
+							"auto_gain": false,
+							"remote": false,
+							"linked": true,
+							"dynamics_sidechain": -1,
+							"dynamics_bands": [
+								{
+									"threshold": -600,
+									"ratio": 0,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": false
+								},
+								{
+									"threshold": -400,
+									"ratio": 1,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": true
+								},
+								{
+									"threshold": -200,
+									"ratio": 4,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": false
+								},
+								{
+									"threshold": 0,
+									"ratio": 32,
+									"attack": 2000,
+									"release": 200000,
+									"bypass": false
+								}
+							]
+						}
 					}
 				],
 				"settings": {

@@ -148,24 +148,164 @@ export const SNAP_SLOTS = 18
 // Strip types whose strip has EQ and DYN buttons for its own input: music and DAW inputs
 const SNAP_STRIP_TYPES = new Set([1, 4])
 
-/** The dynamics bands a channel's keys and dials work: their place in `dynamics_bands` */
-export const DYN_BANDS = { comp: 2, lim: 3 } as const
+/** A channel's dynamics bands: their place in `dynamics_bands` */
+export const DYN_BANDS = { gate: 0, exp: 1, comp: 2, lim: 3 } as const
 export type DynBand = keyof typeof DYN_BANDS
-export const DYN_BAND_NAMES: Record<DynBand, string> = { comp: 'Compressor', lim: 'Limiter' }
-/** Threshold ranges the web UI offers, in tenths of a dB */
-export const DYN_THRESHOLD_MIN: Record<DynBand, number> = { comp: -960, lim: -1440 }
-export const DYN_THRESHOLD_MAX = 0
+export const DYN_BAND_NAMES: Record<DynBand, string> = {
+	gate: 'Gate',
+	exp: 'Expander',
+	comp: 'Compressor',
+	lim: 'Limiter',
+}
+/**
+ * The bands the web UI has buttons for (GATE, COMP, LIM): it has no
+ * expander control, so the module never writes the expander (its state is
+ * still shown)
+ */
+export const DYN_UI_BANDS: readonly DynBand[] = ['gate', 'comp', 'lim']
+/** A band setting a key or dial can change */
+export type DynParam = 'threshold' | 'ratio' | 'attack' | 'release'
+/**
+ * What the web UI lets the user set on each band, in the tree's units:
+ * threshold in tenths of a dB, ratio as n (shown n:1), attack and release
+ * in µs. The gate's ratio (1:32) and the limiter's (32:1) are fixed: the UI
+ * has no control for them.
+ */
+export const DYN_RANGES: Record<DynBand, Partial<Record<DynParam, { min: number; max: number }>>> = {
+	gate: { threshold: { min: -1440, max: 0 }, attack: { min: 100, max: 200000 }, release: { min: 12000, max: 2000000 } },
+	exp: {
+		threshold: { min: -1440, max: 0 },
+		ratio: { min: 0.03125, max: 1 },
+		attack: { min: 100, max: 200000 },
+		release: { min: 12000, max: 2000000 },
+	},
+	comp: {
+		threshold: { min: -960, max: 0 },
+		ratio: { min: 1, max: 32 },
+		attack: { min: 100, max: 200000 },
+		release: { min: 11000, max: 2000000 },
+	},
+	lim: { threshold: { min: -1440, max: 0 }, attack: { min: 100, max: 200000 }, release: { min: 50000, max: 2000000 } },
+}
+/**
+ * The web UI's log-scale knobs (frequency, Q, ratio, attack, release): a
+ * value's place along the knob's travel is
+ * (ln(v − min + 1) / ln(max − min + 1))^curve, with each knob's own curve.
+ * A step of the module's "up or down" actions is 1/KNOB_STEPS of that travel.
+ */
+export const KNOB_CURVES = { freq: 2.5, q: 2.5, time: 2.7, ratio: 0.73 } as const
+export const KNOB_STEPS = 100
+export function knobPosition(min: number, max: number, value: number, curve: number): number {
+	if (min === max || value > max) return 1
+	if (value < min) return 0
+	return (Math.log(value - min + 1) / Math.log(max - min + 1)) ** curve
+}
+export function knobValue(min: number, max: number, position: number, curve: number): number {
+	const p = Math.min(1, Math.max(0, position))
+	return Math.min(max, Math.max(min, Math.exp(Math.log(max - min + 1) * p ** (1 / curve)) + min - 1))
+}
+
+/** Makeup gain, tenths of a dB */
+export const MAKEUP_MIN = -360
+export const MAKEUP_MAX = 360
+
+/** EQ bands per channel, and what each can be */
+export const EQ_BANDS = 4
+/**
+ * A bus EQ's most bands: the web UI adds and removes them four at a time
+ * (ADD BANDS 5–8, 9–12), on buses 0–6 only (MIXER, MIXER-ALT, the cue buses)
+ */
+export const EQ_MAX_BANDS = 12
+export const EQ_BAND_GROUP = 4
+/** The bus ids the web UI offers ADD BANDS on: 0 up to (not including) the reverb bus, 7 */
+export const EQ_MORE_BANDS_BUSES = { min: 0, max: 6 }
+export const EQ_TYPES = ['Low Cut', 'Low Shelf', 'Peak', 'High Shelf', 'High Cut'] as const
+export type EqParam = 'freq' | 'gain' | 'q'
+/** freq in Hz (whole), gain in dB (to 0.1), Q whole: as the web UI's knobs send them */
+export const EQ_RANGES: Record<EqParam, { min: number; max: number }> = {
+	freq: { min: 20, max: 20000 },
+	gain: { min: -24, max: 24 },
+	q: { min: 1, max: 100 },
+}
 
 export interface DynamicsBand {
 	/** Tenths of a dB */
 	threshold: number
+	/** n of n:1 */
+	ratio: number
+	/** µs */
+	attack: number
+	/** µs */
+	release: number
 	/** Not bypassed */
 	on: boolean
 }
 
+/** A bus's dynamics: as a section, and whether the web UI keeps it always on (the DYNAMICS bus) */
+export type BusDynamics = DynamicsState & { alwaysOn: boolean }
+
+export interface EqBand {
+	/** Index in EQ_TYPES */
+	type: number
+	/** Hz */
+	freq: number
+	/** dB */
+	gain: number
+	q: number
+	/** Not bypassed */
+	on: boolean
+}
+
+/** A bus's EQ, as the web UI's effect section shows it (buses have no EQ link) */
+export interface BusEq {
+	on: boolean
+	/** 4, or on buses that can have more, 8 or 12 */
+	bands: EqBand[]
+	/** The web UI offers ADD BANDS / REMOVE BANDS on this bus */
+	moreBands: boolean
+}
+
+/**
+ * A dynamics section's settings, a channel's or a bus's: on, makeup gain
+ * (tenths of a dB), auto makeup, and its four bands
+ */
+export interface DynamicsState {
+	on: boolean
+	makeup: number
+	autoMakeup: boolean
+	gate: DynamicsBand
+	exp: DynamicsBand
+	comp: DynamicsBand
+	lim: DynamicsBand
+}
+
+/** The bus type the web UI shows no BUS DYNAMICS for: REVERB and DYNAMICS (effect returns) */
+export const BUS_TYPE_EFFECT = 3
+/**
+ * The DYNAMICS bus (parallel processing): an effect return, but the web UI
+ * opens its dynamics from its return strips, always on (its on button
+ * only explains that), so its settings can be changed but not its on/off
+ */
+export const DYNAMICS_BUS = 8
+
 export interface ChannelProcessing {
 	eq: boolean
+	/** The pair's EQ linked (stereo) */
+	eqLink: boolean
+	/** Empty when the state holds none */
+	eqBands: EqBand[]
 	dynamics: boolean
+	/** The pair's dynamics linked (stereo) */
+	dynLink: boolean
+	/** Makeup gain, tenths of a dB */
+	makeup: number
+	autoMakeup: boolean
+	/** Key input id, or -1 for none */
+	sidechain: number
+	/** The other input of a linked pair, -1 when none */
+	partnerInput: number
+	gate: DynamicsBand
+	exp: DynamicsBand
 	comp: DynamicsBand
 	lim: DynamicsBand
 }
@@ -193,6 +333,35 @@ function bool(v: Json | undefined): boolean {
 }
 function str(v: Json | undefined): string {
 	return typeof v === 'string' ? v : ''
+}
+
+/** A `dynamics` block read into its settings; null when it doesn't have its four bands */
+function dynamicsOf(dyn: JsonObject): DynamicsState | null {
+	const bands = arr(dyn.dynamics_bands).map(obj)
+	const band = (b: DynBand): DynamicsBand | null => {
+		const raw = bands[DYN_BANDS[b]]
+		return raw && typeof raw.threshold === 'number' && typeof raw.bypass === 'boolean'
+			? {
+					threshold: raw.threshold,
+					ratio: num(raw.ratio),
+					attack: num(raw.attack),
+					release: num(raw.release),
+					on: !raw.bypass,
+				}
+			: null
+	}
+	const gate = band('gate')
+	const exp = band('exp')
+	const comp = band('comp')
+	const lim = band('lim')
+	if (!gate || !exp || !comp || !lim) return null
+	return { on: bool(dyn.enabled), makeup: num(dyn.gain), autoMakeup: bool(dyn.auto_gain), gate, exp, comp, lim }
+}
+
+function eqBandsOf(eq: JsonObject): EqBand[] {
+	return arr(eq.eq_bands)
+		.map(obj)
+		.map((b) => ({ type: num(b.type), freq: num(b.freq), gain: num(b.gain), q: num(b.Q), on: !bool(b.bypass) }))
 }
 
 export class AnubisModel {
@@ -358,9 +527,21 @@ export class AnubisModel {
 	}
 
 	/**
+	 * The mixer's post-FX master gains left (`max_post_fx_mastergain` −
+	 * `allocated_…`): the web UI turns no dynamics on, channel or bus, with
+	 * none left. Null when not reported.
+	 */
+	get freePostFxMasterGains(): number | null {
+		const dsp = obj(this.mixer.dsp_ressources)
+		return typeof dsp.max_post_fx_mastergain === 'number' && typeof dsp.allocated_post_fx_mastergain === 'number'
+			? dsp.max_post_fx_mastergain - dsp.allocated_post_fx_mastergain
+			: null
+	}
+
+	/**
 	 * A channel input's EQ and dynamics as its effect section shows them;
-	 * null when the input has no EQ or dynamics block, or the dynamics have
-	 * no compressor and limiter bands
+	 * null when the input has no EQ or dynamics block, or the dynamics
+	 * don't have their four bands
 	 */
 	processing(inputId: number): ChannelProcessing | null {
 		const input = this.inputs().get(inputId)
@@ -368,17 +549,48 @@ export class AnubisModel {
 		const dyn = input?.dynamics
 		if (typeof eq !== 'object' || eq === null || Array.isArray(eq)) return null
 		if (typeof dyn !== 'object' || dyn === null || Array.isArray(dyn)) return null
-		const bands = arr(dyn.dynamics_bands).map(obj)
-		const band = (b: DynBand): DynamicsBand | null => {
-			const raw = bands[DYN_BANDS[b]]
-			return raw && typeof raw.threshold === 'number' && typeof raw.bypass === 'boolean'
-				? { threshold: raw.threshold, on: !raw.bypass }
-				: null
+		const d = dynamicsOf(dyn)
+		if (!d) return null
+		const { gate, exp, comp, lim } = d
+		return {
+			eq: bool(eq.enabled),
+			eqLink: bool(eq.linked),
+			eqBands: eqBandsOf(eq),
+			dynamics: d.on,
+			dynLink: bool(dyn.linked),
+			makeup: d.makeup,
+			autoMakeup: d.autoMakeup,
+			sidechain: num(dyn.dynamics_sidechain, -1),
+			partnerInput: num(input?.linked_input_id, -1),
+			gate,
+			exp,
+			comp,
+			lim,
 		}
-		const comp = band('comp')
-		const lim = band('lim')
-		if (!comp || !lim) return null
-		return { eq: bool(eq.enabled), dynamics: bool(dyn.enabled), comp, lim }
+	}
+
+	/** The channel's dynamics as a section (on, makeup, bands); null as for processing() */
+	channelDynamics(inputId: number): DynamicsState | null {
+		const p = this.processing(inputId)
+		if (!p) return null
+		const { dynamics: on, makeup, autoMakeup, gate, exp, comp, lim } = p
+		return { on, makeup, autoMakeup, gate, exp, comp, lim }
+	}
+
+	/**
+	 * A shown bus's dynamics, on the buses the web UI shows them for: those
+	 * with BUS DYNAMICS (not the effect returns) and the DYNAMICS bus
+	 * (always on); null otherwise, or when its block isn't in the state
+	 */
+	busDynamics(busId: number): BusDynamics | null {
+		const bus = this.bus(busId)
+		if (!bus || (bus.type === BUS_TYPE_EFFECT && busId !== DYNAMICS_BUS)) return null
+		const raw = arr(this.mixer.busses)
+			.map(obj)
+			.find((b) => num(b.id, -1) === busId)
+		const dyn = raw?.dynamics
+		const state = typeof dyn === 'object' && dyn !== null && !Array.isArray(dyn) ? dynamicsOf(dyn) : null
+		return state && { ...state, alwaysOn: busId === DYNAMICS_BUS }
 	}
 
 	busses(): Bus[] {
@@ -414,6 +626,35 @@ export class AnubisModel {
 
 	bus(id: number): Bus | undefined {
 		return this.busses().find((b) => b.id === id)
+	}
+
+	/** A shown bus's EQ; null when the bus or its EQ block isn't in the state */
+	busEq(busId: number): BusEq | null {
+		if (!this.bus(busId)) return null
+		const eq = this.rawBusEq(busId)
+		if (!eq) return null
+		return {
+			on: bool(eq.enabled),
+			bands: eqBandsOf(eq),
+			moreBands: busId >= EQ_MORE_BANDS_BUSES.min && busId <= EQ_MORE_BANDS_BUSES.max,
+		}
+	}
+
+	/**
+	 * A bus EQ's bands exactly as the state holds them: what the web UI
+	 * sends back, unchanged, when it adds or removes bands
+	 */
+	busEqRawBands(busId: number): Json[] | null {
+		const eq = this.rawBusEq(busId)
+		return eq && Array.isArray(eq.eq_bands) ? eq.eq_bands : null
+	}
+
+	private rawBusEq(busId: number): JsonObject | null {
+		const raw = arr(this.mixer.busses)
+			.map(obj)
+			.find((b) => num(b.id, -1) === busId)
+		const eq = raw?.eq
+		return typeof eq === 'object' && eq !== null && !Array.isArray(eq) ? eq : null
 	}
 
 	private inputOfStrip(): (stripId: number) => number {

@@ -87,8 +87,43 @@ it isn't designed to. In practice:
   ranges). Music and DAW input channels only, a linked pair by its first
   strip (the Anubis mirrors these to the partner). Turning a section on
   is refused when `dsp_ressources` shows too few left (one per side).
-  No other EQ or dynamics field (bands, ratios, makeup, link, sidechain)
-  until the user asks.
+  Extended (user, 2026-12-14, "map all of the parameters"): every EQ and
+  dynamics field the web UI writes (EQ link and bands; dynamics link,
+  makeup, auto makeup, key input; gate, compressor, limiter threshold,
+  ratio, attack, release; the expander was in at first, see below), in its ranges and resolution, the
+  actions named by section ("EQ: …", "Dynamics (Gate): …", "Dynamics
+  (Global): …"). Links, and the key input of a linked pair, go to both
+  sides as the web UI sends them. Not a send's `solo_safe` (no web UI
+  write). De-esser controls are on the roadmap: only with
+  `deesser_authorized`. Bus EQ too (user, 2026-12-14, "add up to 12
+  bands"): on/off, bands 1–12, and ADD / REMOVE BANDS on buses 0–6 (the
+  web UI's range), the one write that sends a whole list (`{eq_bands}`,
+  kept bands copied from the state unchanged, checked field by field).
+  Writes keep to the web UI's enabled state, not just its ranges: no
+  band edits while the section is off, no gain on a cut, Q only on a
+  peak, ratio/attack/release only while the band is in. Adding bands
+  needs 2 free mixer EQs, and a bus EQ turns on only with 2 per 4 bands
+  free (measured: each 4 bands take 2; stricter than the web UI).
+  Bus dynamics too (user, 2026-12-14, "add bus compression"): on the
+  buses the web UI has BUS DYNAMICS for (bus type ≠ 3: not REVERB): on/off,
+  makeup, auto makeup, and the bands; no link or key input on a bus.
+  The DYNAMICS bus (8) included too (user: "Yes include it"), as the web
+  UI: its settings, never its on/off (always on). Its stored attack,
+  release and ratios sit outside the knobs' ranges; a step never moves
+  against its direction, so a step down there sends nothing.
+  Turning dynamics on (bus or channel) needs a free post-FX master gain,
+  and a bus needs 2 free dynamics, as the web UI checks. **No expander
+  writes**: the web UI (firmware 2.1.1) has buttons only for GATE, COMP
+  and LIM, so the 0.4.0 expander actions were taken out (the unit had
+  accepted them in the test; its state still shows).
+- **Steps follow the web UI's own scales** (user, 2026-12-14: "a
+  percentage does not make sense ... check how the Anubis web ui handles
+  them"): a setting the web UI turns on a log knob (EQ frequency and Q,
+  ratio, attack, release) steps along that knob's curve, 100 steps per
+  travel (`KNOB_CURVES`, `knobStep` in `src/writes.ts`), rounded as the
+  knob rounds; linear ones (thresholds, gains) in dB. For any new
+  control, read how the web UI scales and rounds it before choosing a
+  step.
 - **Feedbacks show only what the Anubis's state holds** (user,
   2026-12-12): no feedback built from the module's own memory of what it
   sent. So snap recall has no "snap loaded" feedback: the unit keeps no

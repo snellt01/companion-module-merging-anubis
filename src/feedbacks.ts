@@ -2,6 +2,11 @@ import type { CompanionFeedbackDefinitions, DropdownChoice } from '@companion-mo
 import type ModuleInstance from './main.js'
 import {
 	type AnubisModel,
+	type ChannelProcessing,
+	DYN_BAND_NAMES,
+	DYN_BANDS,
+	type DynBand,
+	EQ_MAX_BANDS,
 	INPUT_MODES,
 	type Preamp,
 	SNAP_CATEGORIES,
@@ -25,13 +30,67 @@ type BusOptions = { bus: number }
 type LevelOptions = StripOptions & { compare: Compare; db: number }
 type Compare = 'atOrAbove' | 'below'
 /** What of a channel's processing a key shows: a section, or a dynamics band */
-type ProcessingPart = 'eq' | 'dynamics' | 'comp' | 'lim'
+type ProcessingPart =
+	| 'eq'
+	| 'eq_link'
+	| 'eq1'
+	| 'eq2'
+	| 'eq3'
+	| 'eq4'
+	| 'dynamics'
+	| 'dyn_link'
+	| 'auto_makeup'
+	| 'key'
+	| 'gate'
+	| 'exp'
+	| 'comp'
+	| 'lim'
 const PROCESSING_PARTS: DropdownChoice<ProcessingPart>[] = [
 	{ id: 'eq', label: 'EQ on' },
+	{ id: 'eq_link', label: 'EQ linked' },
+	{ id: 'eq1', label: 'EQ band 1 in' },
+	{ id: 'eq2', label: 'EQ band 2 in' },
+	{ id: 'eq3', label: 'EQ band 3 in' },
+	{ id: 'eq4', label: 'EQ band 4 in' },
 	{ id: 'dynamics', label: 'Dynamics on' },
+	{ id: 'dyn_link', label: 'Dynamics linked' },
+	{ id: 'auto_makeup', label: 'Dynamics auto makeup on' },
+	{ id: 'key', label: 'Dynamics keyed (sidechain input set)' },
+	{ id: 'gate', label: 'Gate in' },
+	{ id: 'exp', label: 'Expander in' },
 	{ id: 'comp', label: 'Compressor in' },
 	{ id: 'lim', label: 'Limiter in' },
 ]
+
+/** Whether a part of a channel's processing is on, linked or in */
+export function processingPartOn(p: ChannelProcessing, what: ProcessingPart): boolean {
+	switch (what) {
+		case 'eq':
+			return p.eq
+		case 'eq_link':
+			return p.eqLink
+		case 'eq1':
+		case 'eq2':
+		case 'eq3':
+		case 'eq4':
+			return p.eqBands[Number(what.slice(2)) - 1]?.on ?? false
+		case 'dynamics':
+			return p.dynamics
+		case 'dyn_link':
+			return p.dynLink
+		case 'auto_makeup':
+			return p.autoMakeup
+		case 'key':
+			return p.sidechain >= 0
+		case 'gate':
+		case 'exp':
+		case 'comp':
+		case 'lim':
+			return p[what].on
+		default:
+			return false
+	}
+}
 
 export type FeedbacksSchema = {
 	strip_mute: { type: 'boolean'; options: StripOptions }
@@ -53,6 +112,8 @@ export type FeedbacksSchema = {
 	strip_disconnected: { type: 'boolean'; options: { strip: number } }
 	identify: { type: 'boolean'; options: Record<string, never> }
 	channel_processing: { type: 'boolean'; options: { strip: number; what: ProcessingPart } }
+	bus_eq: { type: 'boolean'; options: { bus: number; what: string } }
+	bus_dynamics: { type: 'boolean'; options: { bus: number; what: string } }
 	gr_meter: { type: 'advanced'; options: { block: string; range: number } & BarOptions & HoldOptions }
 	level_meter: {
 		type: 'advanced'
@@ -425,6 +486,61 @@ export function UpdateFeedbacks(self: ModuleInstance): void {
 				return used !== -1 && (profile === ANY_PROFILE || used === profile)
 			},
 		},
+		bus_eq: {
+			type: 'boolean',
+			name: 'Bus EQ: on, or a band in',
+			description:
+				"A bus's EQ is on, or one of its bands (1–12) is in (a band can be in while the EQ is off, when it doesn't act; a band the EQ doesn't have is never in)",
+			defaultStyle: { bgcolor: GREEN, color: WHITE },
+			options: [
+				{ ...busOption[0], choices: busses.filter((b) => model()?.busEq(b.id)) },
+				{
+					type: 'dropdown',
+					id: 'what',
+					label: 'On',
+					choices: [
+						{ id: 'eq', label: 'EQ on' },
+						...Array.from({ length: EQ_MAX_BANDS }, (_, i) => ({ id: `eq${i + 1}`, label: `Band ${i + 1} in` })),
+					],
+					default: 'eq',
+				},
+			],
+			callback: (fb) => {
+				const eq = model()?.busEq(Number(fb.options.bus))
+				if (!eq) return false
+				const what = String(fb.options.what)
+				return what === 'eq' ? eq.on : (eq.bands[Number(what.slice(2)) - 1]?.on ?? false)
+			},
+		},
+		bus_dynamics: {
+			type: 'boolean',
+			name: 'Bus dynamics: on, a band in, or auto makeup',
+			description:
+				"A bus's dynamics are on, its gate, expander, compressor or limiter is in (a band can be in while the dynamics are off, when it doesn't act), or auto makeup is on. Every bus but REVERB; the DYNAMICS bus is always on",
+			defaultStyle: { bgcolor: GREEN, color: WHITE },
+			options: [
+				{ ...busOption[0], choices: busses.filter((b) => model()?.busDynamics(b.id)) },
+				{
+					type: 'dropdown',
+					id: 'what',
+					label: 'On',
+					choices: [
+						{ id: 'dynamics', label: 'Dynamics on' },
+						...(Object.keys(DYN_BANDS) as DynBand[]).map((b) => ({ id: b, label: `${DYN_BAND_NAMES[b]} in` })),
+						{ id: 'auto_makeup', label: 'Auto makeup on' },
+					],
+					default: 'dynamics',
+				},
+			],
+			callback: (fb) => {
+				const d = model()?.busDynamics(Number(fb.options.bus))
+				if (!d) return false
+				const what = String(fb.options.what)
+				if (what === 'dynamics') return d.on
+				if (what === 'auto_makeup') return d.autoMakeup
+				return Object.hasOwn(DYN_BANDS, what) ? d[what as DynBand].on : false
+			},
+		},
 		cue_to_monitors: {
 			type: 'boolean',
 			name: 'Cue bus: on the monitors (C > M)',
@@ -463,9 +579,9 @@ export function UpdateFeedbacks(self: ModuleInstance): void {
 		},
 		channel_processing: {
 			type: 'boolean',
-			name: 'Channel: EQ, dynamics, compressor or limiter on',
+			name: 'Channel: EQ or dynamics on, linked or in',
 			description:
-				"A channel's EQ or dynamics section is on, or its compressor or limiter is in (the band can be in while the dynamics are off, when it doesn't act)",
+				"A channel's EQ or dynamics section is on or linked, an EQ band or a dynamics band (gate, expander, compressor, limiter) is in, auto makeup is on, or a key input is set (a band can be in while its section is off, when it doesn't act)",
 			defaultStyle: { bgcolor: GREEN, color: WHITE },
 			options: [
 				{ ...stripOptions[0] },
@@ -474,9 +590,7 @@ export function UpdateFeedbacks(self: ModuleInstance): void {
 			callback: (fb) => {
 				const m = model()
 				const p = m?.processing(self.strip(m, fb.options.strip))
-				if (!p) return false
-				const what = fb.options.what
-				return what === 'comp' || what === 'lim' ? p[what].on : p[what] === true
+				return p ? processingPartOn(p, fb.options.what) : false
 			},
 		},
 		identify: {
