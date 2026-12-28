@@ -64,8 +64,6 @@ import {
 	stripPan,
 	stripSolo,
 	talkInput,
-	talkToAll,
-	talkToCue,
 } from './writes.js'
 import { DEFAULT_HOLD_MS, type TalkEvent } from './talkback.js'
 import { SELECTED_INPUT, type SelectStep } from './selection.js'
@@ -939,7 +937,7 @@ export function UpdateActions(self: ModuleInstance): void {
 				'Talkback to a cue bus with its own mix, as its TALK button does. For a button that talks while held, use On when pressed and Off when released',
 			options: [busOption(talkBusses), onOffOption('Talk')],
 			callback: async ({ options: o }) => {
-				await self.write((m) => talkToCue(m, Number(o.bus), o.set))
+				await self.talk(Number(o.bus), () => o.set, o.set === 'off')
 			},
 		},
 		talk_all: {
@@ -948,7 +946,7 @@ export function UpdateActions(self: ModuleInstance): void {
 				'TALK ALL: every cue bus with its own mix. Toggle turns them all off if any cue bus is being talked to, else all on',
 			options: [onOffOption('Talk')],
 			callback: async ({ options: o }) => {
-				await self.write((m) => talkToAll(m, o.set), { together: true })
+				await self.talk('all', () => o.set, o.set === 'off')
 			},
 		},
 		bus_soundid: {
@@ -1044,10 +1042,11 @@ export function UpdateActions(self: ModuleInstance): void {
 			options: [busOption(talkBusses), ...TALK_BUTTON],
 			callback: async ({ options: o }) => {
 				const busId = Number(o.bus)
-				await self.write((m) => {
-					const set = self.talkButtons.handle(`bus ${busId}`, o.event, m.bus(busId)?.talking ?? false, o.hold)
-					return set ? talkToCue(m, busId, set) : null
-				})
+				await self.talk(
+					busId,
+					(talking) => self.talkButtons.handle(`bus ${busId}`, o.event, talking, o.hold),
+					o.event === 'release',
+				)
 			},
 		},
 		talk_all_button: {
@@ -1056,13 +1055,10 @@ export function UpdateActions(self: ModuleInstance): void {
 				'Use when pressed and again when released. A tap turns talkback to every cue bus on, or all off when any is on; held, it talks until the key is let go',
 			options: [...TALK_BUTTON],
 			callback: async ({ options: o }) => {
-				await self.write(
-					(m) => {
-						const talking = m.busses().some((b) => b.type === 2 && b.talking)
-						const set = self.talkButtons.handle('all', o.event, talking, o.hold)
-						return set ? talkToAll(m, set) : null
-					},
-					{ together: true },
+				await self.talk(
+					'all',
+					(talking) => self.talkButtons.handle('all', o.event, talking, o.hold),
+					o.event === 'release',
 				)
 			},
 		},

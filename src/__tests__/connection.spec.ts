@@ -220,7 +220,8 @@ describe('AnubisConnection against a pretend Anubis', () => {
 			if (fake.published.length > sentAt.length) sentAt.push(Date.now())
 			return fake.published.length === 2
 		})
-		expect(await Promise.all(writes)).toEqual([false, null, false])
+		// The first was overtaken before it came back: only the last is a failure
+		expect(await Promise.all(writes)).toEqual([null, null, false])
 		expect(fake.published.map((c) => c.value)).toEqual([{ mute: true }, { mute: true }])
 		expect(sentAt[1] - start).toBeGreaterThanOrEqual(45)
 	})

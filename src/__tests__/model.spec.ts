@@ -13,7 +13,7 @@ describe('AnubisModel', () => {
 		const m = model()
 		expect(m.deviceName).toBe('Anubis')
 		expect(m.mission).toBe(3)
-		expect(m.firmware).toBe(TESTED_FIRMWARE)
+		expect(TESTED_FIRMWARE).toContain(m.firmware)
 	})
 
 	it('lists the shown strips in on-screen order, with linked pairs', () => {

@@ -15,9 +15,9 @@ import {
 } from './feedbacks.js'
 import { UpdatePresets } from './presets.js'
 import { AnubisConnection } from './anubis.js'
-import { TalkButtons } from './talkback.js'
+import { TalkButtons, TalkOffs } from './talkback.js'
 import { type AnubisModel, MUSIC_MISSION, TESTED_FIRMWARE } from './model.js'
-import type { Write } from './writes.js'
+import { type OnOff, talkToAll, talkToCue, type Write } from './writes.js'
 import { resolveStrip, type SelectStep, stepInput } from './selection.js'
 import {
 	blockGainReduction,
@@ -38,6 +38,9 @@ import type { Json } from './tree.js'
 
 /** Meters with no push for this long are blanked (the Anubis pushes 10 a second) */
 const METERS_STALE_MS = 2000
+/** A talk-off that failed while connected is sent again after this long, at most this many times in a row */
+const TALK_OFF_RETRY_MS = 2000
+const TALK_OFF_RETRIES = 5
 
 export type ModuleSchema = {
 	config: ModuleConfig
@@ -53,6 +56,13 @@ export default class ModuleInstance extends InstanceBase<ModuleSchema> {
 	config!: ModuleConfig // Setup in init()
 	anubis: AnubisConnection | null = null
 	readonly talkButtons = new TalkButtons()
+	private readonly talkOffs = new TalkOffs()
+	private talkOffTimer: ReturnType<typeof setTimeout> | null = null
+	private talkOffRetries = 0
+	/** The status Companion shows (it draws a warning in the corner of this connection's buttons unless it's ok) */
+	private shownStatus: InstanceStatus | null = null
+	/** The Anubis the connection was last made to */
+	private connectedHost = ''
 	// What the variable and feedback definitions were last built from
 	private definitionsKey = ''
 	private lastValues = new Map<string, string>()
@@ -91,6 +101,8 @@ export default class ModuleInstance extends InstanceBase<ModuleSchema> {
 		this.stopMeterWatch()
 		await this.anubis?.stop()
 		this.anubis = null
+		if (this.talkOffTimer) clearTimeout(this.talkOffTimer)
+		this.talkOffTimer = null
 	}
 
 	async configUpdated(config: ModuleConfig): Promise<void> {
@@ -122,7 +134,8 @@ export default class ModuleInstance extends InstanceBase<ModuleSchema> {
 
 	/**
 	 * Build a write (or a short sequence, as the web UI sends for pad/boost
-	 * and low cut) from the current state and send it, in order. Anything
+	 * and low cut) from the current state, counting the writes still on their
+	 * way, and send it, in order. Anything
 	 * refused, unacknowledged or not reported back is logged as a warning,
 	 * and stops the rest of a sequence. With `together`, the writes (to
 	 * different controls) go out back to back without waiting for each to
@@ -130,7 +143,7 @@ export default class ModuleInstance extends InstanceBase<ModuleSchema> {
 	 */
 	async write(build: (model: AnubisModel) => Write | Write[] | null, { together = false } = {}): Promise<void> {
 		const anubis = this.anubis
-		const model = anubis?.model
+		const model = anubis?.target
 		if (!anubis || !model) {
 			this.log('warn', 'Not connected to the Anubis; nothing sent')
 			return
@@ -144,10 +157,16 @@ export default class ModuleInstance extends InstanceBase<ModuleSchema> {
 		}
 		if (!built) return // already in that state
 		const send = async (write: Write): Promise<boolean> => {
+			const { talk } = write
+			if (talk?.on) this.talkOffs.turningOn(talk.bus)
 			try {
-				if ((await anubis.write(write)) !== false) return true
+				const result = await anubis.write(write)
+				if (talk && !talk.on && result) this.talkOffs.turnedOff(talk.bus)
+				if (result !== false) return true
+				if (talk && !talk.on) this.talkOffFailed(talk.bus)
 				this.log('warn', `${write.description}: the Anubis didn't report the change back`)
 			} catch (e) {
+				if (talk && !talk.on) this.talkOffFailed(talk.bus)
 				this.log('warn', `${write.description}: ${e instanceof Error ? e.message : String(e)}`)
 			}
 			return false
@@ -158,6 +177,55 @@ export default class ModuleInstance extends InstanceBase<ModuleSchema> {
 			return
 		}
 		for (const write of writes) if (!(await send(write))) return
+	}
+
+	/**
+	 * Talkback to a cue bus, or to all of them. `decide` says what to do,
+	 * given whether it's on. A talk-off that can't be sent because the
+	 * connection is down is sent when it's back (see TalkOffs).
+	 */
+	async talk(bus: number | 'all', decide: (talking: boolean) => OnOff | null, stopping: boolean): Promise<void> {
+		if (!this.anubis?.model && stopping && decide(true) === 'off') this.talkOffs.couldNotTurnOff(bus)
+		await this.write(
+			(m) => {
+				const set = decide(bus === 'all' ? m.busses().some((b) => b.type === 2 && b.talking) : !!m.bus(bus)?.talking)
+				if (!set) return null
+				return bus === 'all' ? talkToAll(m, set) : talkToCue(m, bus, set)
+			},
+			{ together: true },
+		)
+	}
+
+	/** A talk-off didn't get through: try again soon, in case the connection itself is still up */
+	private talkOffFailed(bus: number): void {
+		this.talkOffs.couldNotTurnOff(bus)
+		if (this.talkOffTimer || this.talkOffRetries >= TALK_OFF_RETRIES) return
+		this.talkOffTimer = setTimeout(() => {
+			this.talkOffTimer = null
+			this.talkOffRetries++
+			const model = this.anubis?.model
+			if (model) this.finishTalkOffs(model)
+		}, TALK_OFF_RETRY_MS)
+	}
+
+	/**
+	 * Forget the talk-offs the Anubis shows as done (one can take effect
+	 * although its answer was lost), so a later reconnection doesn't turn off
+	 * talkback someone else started since
+	 */
+	private settleTalkOffs(model: AnubisModel): void {
+		for (const bus of this.talkOffs.pending) if (!model.bus(bus)?.talking) this.talkOffs.turnedOff(bus)
+		if (this.talkOffs.pending.length === 0) this.talkOffRetries = 0
+	}
+
+	/** Turn off talkback this module started and couldn't stop: once connected again, or trying again */
+	private finishTalkOffs(model: AnubisModel): void {
+		this.settleTalkOffs(model)
+		if (this.shownStatus !== InstanceStatus.Ok) return // done once it is
+		for (const bus of this.talkOffs.pending) {
+			this.log('info', `Turning off talkback to ${model.bus(bus)?.name}: turning it off before didn't get through`)
+			void this.write((m) => talkToCue(m, bus, 'off'))
+		}
 	}
 
 	/** Step the selected input; nothing is sent to the Anubis */
@@ -175,7 +243,21 @@ export default class ModuleInstance extends InstanceBase<ModuleSchema> {
 		return resolveStrip(model, this.selected, Number(strip))
 	}
 
+	private setStatus(status: InstanceStatus, message?: string): void {
+		if (status === this.shownStatus && status !== InstanceStatus.ConnectionFailure) return
+		this.shownStatus = status
+		this.updateStatus(status, message)
+	}
+
+	/** Ok in the Music mission, else a warning (nothing is written then) */
+	private showMission(model: AnubisModel): void {
+		if (model.mission === MUSIC_MISSION) this.setStatus(InstanceStatus.Ok)
+		else this.setStatus(InstanceStatus.UnknownWarning, "The Anubis isn't in the Music mission: nothing is sent to it")
+	}
+
 	private connect(): void {
+		// Normally stopped already; not when two changes of the settings overlap
+		void this.anubis?.stop()
 		this.anubis = null
 		this.meterStore.holdMs = Math.max(0, Number(this.config.peakHold ?? DEFAULT_PEAK_HOLD_S)) * 1000
 		this.meterStore.clear()
@@ -188,8 +270,11 @@ export default class ModuleInstance extends InstanceBase<ModuleSchema> {
 			}, 1000)
 		}
 		const host = this.config.host?.trim()
+		if (host !== this.connectedHost) this.talkOffs.clear()
+		this.connectedHost = host ?? ''
+		this.shownStatus = null
 		if (!host) {
-			this.updateStatus(InstanceStatus.BadConfig, 'Set the Anubis IP address')
+			this.setStatus(InstanceStatus.BadConfig, 'Set the Anubis IP address')
 			return
 		}
 		const anubis = new AnubisConnection(
@@ -197,13 +282,21 @@ export default class ModuleInstance extends InstanceBase<ModuleSchema> {
 			{
 				log: (level, message) => this.log(level, message),
 				status: (status, message) => {
-					if (status === 'ok') this.updateStatus(InstanceStatus.Ok)
-					else if (status === 'connecting') this.updateStatus(InstanceStatus.Connecting)
-					else this.updateStatus(InstanceStatus.ConnectionFailure, message)
+					// Ok is shown by loaded(), which follows. While trying again
+					// after a failure, the failure stays up until it works.
+					if (status === 'failed') this.setStatus(InstanceStatus.ConnectionFailure, message)
+					else if (status === 'connecting' && this.shownStatus !== InstanceStatus.ConnectionFailure)
+						this.setStatus(InstanceStatus.Connecting)
 					if (status !== 'ok') this.clearMeters()
 				},
 				loaded: (model) => this.loaded(model),
-				changed: (model) => this.changed(model),
+				changed: (model) => {
+					const before = this.shownStatus
+					this.showMission(model)
+					if (this.shownStatus === before) this.settleTalkOffs(model)
+					else this.finishTalkOffs(model)
+					this.changed(model)
+				},
 				meters: (channel, value) => this.meters(channel, value),
 			},
 		)
@@ -212,17 +305,17 @@ export default class ModuleInstance extends InstanceBase<ModuleSchema> {
 	}
 
 	private loaded(model: AnubisModel): void {
-		if (model.mission !== MUSIC_MISSION) {
-			this.updateStatus(InstanceStatus.UnknownWarning, "The Anubis isn't in the Music mission")
-		}
-		if (model.firmware !== TESTED_FIRMWARE && model.firmware !== this.firmwareWarned) {
+		if (!TESTED_FIRMWARE.includes(model.firmware) && model.firmware !== this.firmwareWarned) {
 			this.firmwareWarned = model.firmware
 			this.log(
 				'warn',
-				`Anubis firmware ${model.firmware} hasn't been tested with this module (tested: ${TESTED_FIRMWARE})`,
+				`Anubis firmware ${model.firmware} hasn't been tested with this module (tested: ${TESTED_FIRMWARE.join(', ')})`,
 			)
 		}
+		this.showMission(model)
 		this.changed(model)
+		this.talkOffRetries = 0
+		this.finishTalkOffs(model)
 	}
 
 	get metersOn(): boolean {

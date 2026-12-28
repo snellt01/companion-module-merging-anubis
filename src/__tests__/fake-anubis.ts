@@ -28,6 +28,14 @@ export class FakeAnubis {
 	/** What the Anubis sends back for an accepted publish; by default the change itself */
 	echo: (change: Change) => Change[] = (change) => [change]
 	stateReads = 0
+	/** Accept any publish on /service/ravenna/settings, not only those expected */
+	expectAny = false
+	/** How long a publish takes to be answered, in ms */
+	ackMs = 5
+	/** Lose this many of the next publishes: no answer, the connection closed, the feed left alone */
+	losePublishes = 0
+	/** With `losePublishes`: they still take effect, only the answer is lost */
+	lostTakeEffect = false
 	/** Long-poll timeout the fake advises, in ms */
 	pollTimeout = 200
 	/** When set, state reads wait for this promise */
@@ -116,8 +124,14 @@ export class FakeAnubis {
 		let body = ''
 		for await (const chunk of req) body += String(chunk)
 		// Answer a little later, so publishes sent together would overlap
-		if (req.url === '/cometd') await new Promise((resolve) => setTimeout(resolve, 5))
+		if (req.url === '/cometd') await new Promise((resolve) => setTimeout(resolve, this.ackMs))
 		const messages = JSON.parse(body) as BayeuxMessage[]
+		const lost = req.url === '/cometd' && this.losePublishes > 0
+		if (lost) this.losePublishes--
+		if (lost && !this.lostTakeEffect) {
+			req.socket.destroy()
+			return
+		}
 		const replies: BayeuxMessage[] = []
 		for (const m of messages) {
 			this.received.push(m)
@@ -136,11 +150,13 @@ export class FakeAnubis {
 				replies.push({ channel: m.channel, id: m.id, successful: false, error: 'not allowed in tests' })
 			}
 		}
-		this.json(res, replies)
+		if (lost) req.socket.destroy()
+		else this.json(res, replies)
 	}
 
 	private isExpected(m: BayeuxMessage): boolean {
 		if (m.channel !== '/service/ravenna/settings' || typeof m.data !== 'object' || m.data === null) return false
+		if (this.expectAny) return true
 		const { path, value } = m.data as Change
 		return this.expected.includes(JSON.stringify({ path, value }))
 	}

@@ -54,6 +54,13 @@ export interface Write {
 	control: string
 	path: string
 	value: JsonObject
+	/**
+	 * What the state will show for it, where that isn't just the message
+	 * itself (the Anubis reports some writes elsewhere)
+	 */
+	shows?: { path: string; value: JsonObject }[]
+	/** For talkback: the cue bus, and whether this turns it on or off */
+	talk?: { bus: number; on: boolean }
 	/** Whether the Anubis's state shows the change */
 	confirmed(model: AnubisModel): boolean
 }
@@ -363,6 +370,10 @@ function stripButton(
 		control: `strip ${stripId} bus ${busId} ${button}`,
 		path: sendPath(stripId, busId),
 		value: { [partner === null ? button : `link_${button}`]: on },
+		shows: [stripId, ...(partner === null ? [] : [partner])].map((s) => ({
+			path: sendPath(s, busId),
+			value: { [button]: on },
+		})),
 		confirmed: (m) =>
 			m.strip(stripId)?.sends.get(busId)?.[button] === on &&
 			(partner === null || m.strip(partner)?.sends.get(busId)?.[button] === on),
@@ -514,6 +525,7 @@ export function busRef(model: AnubisModel, busId: number): Write {
 		control: `bus ${busId} ref`,
 		path: busPath(busId),
 		value: { ref: true },
+		shows: [{ path: busPath(busId), value: { master_gain: level } }],
 		confirmed: (m) => m.bus(busId)?.masterGain === m.refLevel,
 	}
 }
@@ -572,6 +584,7 @@ export function talkToCue(model: AnubisModel, busId: number, set: OnOff): Write 
 		control: `bus ${busId} talk`,
 		path: busPath(busId),
 		value: { talking_to_cue: on },
+		talk: { bus: busId, on },
 		confirmed: (m) => m.bus(busId)?.talking === on,
 	}
 }
@@ -616,6 +629,7 @@ export function cueToMonitors(model: AnubisModel, busId: number, set: OnOff): Wr
 		control: 'cue to monitors',
 		path: stripPath(stripId),
 		value: { cue_to_monitoring: target },
+		shows: [{ path: busPath(0), value: { cue_to_monitoring: target } }],
 		confirmed: (m) => m.cueOnMonitors === target,
 	}
 }
@@ -643,6 +657,7 @@ function monitorsToCueWrite(bus: Bus, stripId: number, on: boolean): Write {
 		control: `bus ${bus.id} monitors to cue`,
 		path: stripPath(stripId),
 		value: { monitoring_to_cue: on },
+		shows: [{ path: busPath(bus.id), value: { monitoring_to_cue: on } }],
 		confirmed: (m) => m.bus(bus.id)?.monitorsToCue === on,
 	}
 }

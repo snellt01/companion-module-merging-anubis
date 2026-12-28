@@ -1,12 +1,13 @@
 // Keeps a copy of the Anubis's state: join the CometD feed, read the whole
 // state with one GET, then apply every change the feed pushes. Starts again
 // from the top whenever the connection fails. Writes (from writes.ts) go
-// out at most once per control every 50 ms, and are checked against what
-// comes back.
+// out through the outbox (outbox.ts), only while connected and in the Music
+// mission, and are checked against what comes back.
 
 import { BayeuxListener, type BayeuxMessage } from './bayeux.js'
 import { IO_METER_CHANNEL, METER_CHANNEL } from './meters.js'
-import { AnubisModel } from './model.js'
+import { AnubisModel, MUSIC_MISSION } from './model.js'
+import { Outbox } from './outbox.js'
 import { applyChange, type Json, type JsonObject } from './tree.js'
 import type { Write } from './writes.js'
 
@@ -37,11 +38,11 @@ export interface AnubisOptions {
 
 type Change = { path: string; value: Json }
 
-// Like the web UI: one publish per control every 50 ms, latest value wins.
-const MIN_INTERVAL_MS = 50
 // After a change that adds or leaves out strips, sends or other items kept
 // by id, the whole state is read again this long after the last one.
 const REREAD_DELAY_MS = 1000
+
+const NOT_CONNECTED = 'Not connected to the Anubis; nothing sent'
 
 function isChange(data: unknown): data is Change {
 	return typeof data === 'object' && data !== null && typeof (data as Change).path === 'string'
@@ -57,9 +58,7 @@ export class AnubisConnection {
 	private wake: (() => void) | null = null
 	// Joined, state read and current: writes may go
 	private ready = false
-	private lastSent = new Map<string, number>()
-	private queued = new Map<string, Write>()
-	private watchers = new Set<() => void>()
+	private readonly outbox: Outbox
 	private rereadTimer: ReturnType<typeof setTimeout> | null = null
 	// Changes that arrive while the state is read again; applied on top of it.
 	private rereading: Change[] | null = null
@@ -67,10 +66,34 @@ export class AnubisConnection {
 	constructor(
 		private readonly options: AnubisOptions,
 		private readonly events: AnubisEvents,
-	) {}
+	) {
+		this.outbox = new Outbox({
+			publish: async (write) => {
+				if (!this.listener) throw new Error(NOT_CONNECTED)
+				this.events.log('debug', `${write.description}: ${write.path} ${JSON.stringify(write.value)}`)
+				await this.listener.publish({ path: write.path, value: write.value })
+			},
+			state: () => this.tree,
+			refuse: () => this.refuse(),
+			confirmMs: options.confirmMs ?? 2000,
+		})
+	}
 
+	/** The state as the Anubis last reported it: what buttons show */
 	get model(): AnubisModel | null {
 		return this.tree ? new AnubisModel(this.tree) : null
+	}
+
+	/** The state with the writes still on their way: what the next write counts from */
+	get target(): AnubisModel | null {
+		return this.tree ? new AnubisModel(this.outbox.target(this.tree)) : null
+	}
+
+	/** Why nothing may be written now, or null when it may */
+	private refuse(): string | null {
+		if (!this.ready) return NOT_CONNECTED
+		if (this.model?.mission !== MUSIC_MISSION) return "The Anubis isn't in the Music mission; nothing sent"
+		return null
 	}
 
 	start(): void {
@@ -81,22 +104,37 @@ export class AnubisConnection {
 
 	async stop(): Promise<void> {
 		this.running = false
-		if (this.rereadTimer) clearTimeout(this.rereadTimer)
-		this.rereadTimer = null
+		this.disconnected()
 		this.wake?.()
 		await this.listener?.stop()
 	}
 
+	/** No more writes, and none on its way will be reported back */
+	private disconnected(): void {
+		this.ready = false
+		if (this.rereadTimer) clearTimeout(this.rereadTimer)
+		this.rereadTimer = null
+		this.outbox.clear('The connection to the Anubis dropped')
+	}
+
 	/** Read the whole state again (a GET; nothing is sent to the mixer). */
 	async refresh(): Promise<void> {
-		if (!this.tree || this.rereading) return
+		if (!this.ready) return
+		if (this.rereading) {
+			// One is being read now, perhaps from before the latest change
+			this.scheduleReread()
+			return
+		}
+		const listener = this.listener
 		this.rereading = []
 		try {
 			const tree = await this.readState()
+			// Stopped, or connected again (and so read again), meanwhile
+			if (!this.ready || this.listener !== listener) return
 			for (const change of this.rereading) this.apply(tree, change, false)
 			this.tree = tree
 			this.events.loaded(new AnubisModel(tree))
-			for (const check of [...this.watchers]) check()
+			this.outbox.stateChanged()
 		} finally {
 			this.rereading = null
 		}
@@ -112,36 +150,13 @@ export class AnubisConnection {
 	}
 
 	/**
-	 * Send one write and wait until the Anubis's state shows it. Resolves
-	 * true when it does, false when it didn't within 2 s, and null when a
-	 * newer write to the same control replaced it before it was sent.
-	 * Throws when not connected or the Anubis doesn't acknowledge it.
+	 * Send one write (see Outbox.write): true once the Anubis's state shows
+	 * it, false when it didn't in time, null when a newer write to the same
+	 * control took its place. Throws when not connected, outside the Music
+	 * mission, or when the Anubis doesn't acknowledge it.
 	 */
 	async write(write: Write): Promise<boolean | null> {
-		const wait = (this.lastSent.get(write.control) ?? 0) + MIN_INTERVAL_MS - Date.now()
-		if (wait > 0) {
-			this.queued.set(write.control, write)
-			await new Promise((resolve) => setTimeout(resolve, wait))
-			if (this.queued.get(write.control) !== write) return null
-			this.queued.delete(write.control)
-		}
-		if (!this.ready || !this.listener) throw new Error('Not connected to the Anubis')
-		this.lastSent.set(write.control, Date.now())
-		this.events.log('debug', `${write.description}: ${write.path} ${JSON.stringify(write.value)}`)
-		await this.listener.publish({ path: write.path, value: write.value })
-		return new Promise<boolean>((resolve) => {
-			const check = (): void => {
-				if (this.tree && write.confirmed(new AnubisModel(this.tree))) done(true)
-			}
-			const done = (confirmed: boolean): void => {
-				clearTimeout(timer)
-				this.watchers.delete(check)
-				resolve(confirmed)
-			}
-			const timer = setTimeout(() => done(false), this.options.confirmMs ?? 2000)
-			this.watchers.add(check)
-			check()
-		})
+		return this.outbox.write(write)
 	}
 
 	private async readState(): Promise<JsonObject> {
@@ -171,6 +186,7 @@ export class AnubisConnection {
 				const listening = listener.listen()
 				listening.catch(() => undefined) // awaited below
 				const tree = await this.readState()
+				if (!this.running) return // stopped while reading: the finally below cleans up
 				for (const change of this.early) this.apply(tree, change, false)
 				this.early = null
 				this.tree = tree
@@ -184,14 +200,17 @@ export class AnubisConnection {
 					this.events.log('debug', `connection failed: ${String(e)}`)
 				}
 			} finally {
-				this.ready = false
+				this.disconnected()
 				this.early = null
 				await listener.stop()
 			}
 			if (this.running) {
 				await new Promise<void>((resolve) => {
-					this.wake = resolve
-					setTimeout(resolve, this.options.retryMs ?? 5000)
+					const timer = setTimeout(resolve, this.options.retryMs ?? 5000)
+					this.wake = () => {
+						clearTimeout(timer)
+						resolve()
+					}
 				})
 				this.wake = null
 			}
@@ -233,8 +252,9 @@ export class AnubisConnection {
 			this.flushPending = true
 			setImmediate(() => {
 				this.flushPending = false
-				if (this.tree) this.events.changed(new AnubisModel(this.tree))
-				for (const check of [...this.watchers]) check()
+				if (!this.tree || !this.running) return
+				this.events.changed(new AnubisModel(this.tree))
+				this.outbox.stateChanged()
 			})
 		}
 	}

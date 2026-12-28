@@ -10,7 +10,11 @@ export const MIXER_PATH = '$._oem_ui_process_engine.music.mixer'
 const IO_OUTPUTS = 150
 const IO_INPUTS = 151
 export const MUSIC_MISSION = 3
-export const TESTED_FIRMWARE = '2.0.0-RL-26Q2-20260605.2+9abce1f5'
+/** Firmware the module has been tested on, newest first (any other gets a warning in the log) */
+export const TESTED_FIRMWARE: readonly string[] = [
+	'2.1.1-RL-26Q4-20261119.2+66bd8ca2',
+	'2.0.0-RL-26Q2-20260605.2+9abce1f5',
+]
 // Levels are integer tenths of a dB; this is the bottom of the range (-inf).
 export const GAIN_MIN = -1445
 export const GAIN_MAX = 60

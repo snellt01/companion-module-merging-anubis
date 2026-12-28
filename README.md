@@ -24,9 +24,12 @@ dynamics, snap recall
 onto a channel (EQ, dynamics, de-esser) and identify, shows levels, clips and gain
 reduction (dynamics and de-esser) of the mixer and the analogue I/O, with
 peak holds, when its meters are turned on (off by default), publishes the
-mixer's inputs in on-screen order, and offers presets. Every action up to 0.3.0 has been tested on a real Anubis (firmware
-`2.0.0-RL-26Q2-20260605.2`, Music mission), from the module and from
-Companion buttons. Started from
+mixer's inputs in on-screen order, and offers presets. Tested on a real Anubis in the Music mission, on
+firmware `2.1.1-RL-26Q4-20261119.2` and, up to 0.3.0,
+`2.0.0-RL-26Q2-20260605.2`. Not
+tried yet on 2.1.1 (they passed on 2.0.0): a bus's dim, mono, reference
+level and SoundID, C > M and M > C, 48 V, pad / boost, preamp lock, and the
+pan of a strip that isn't a linked pair. Started from
 Bitfocus's `companion-module-template-ts` (commit `e0d42b7`).
 
 See [HELP.md](./companion/HELP.md) for users and [LICENSE](./LICENSE)
@@ -38,11 +41,12 @@ See [HELP.md](./companion/HELP.md) for users and [LICENSE](./LICENSE)
 | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `src/bayeux.ts`                                                            | CometD client over long-polling. Sends the protocol's join, poll and leave messages, and publishes writes on `/service/ravenna/settings` only if they pass `writes.ts`'s allowlist, one at a time beside the long poll                                                                                                                                                          |
 | `src/writes.ts`                                                            | The fixed list of writes, each built as the web UI builds it after checking the target exists and the web UI would allow it; plus the allowlist of paths and fields checked before publishing                                                                                                                                                                                   |
-| `src/anubis.ts`                                                            | Joins the feed, reads the whole state with one `GET /API/get_device_status:$`, then applies each `{path, value}` change pushed on `/ravenna/settings`. Starts again after 5 s if anything fails. Sends writes (one per control every 50 ms, latest wins) and waits up to 2 s for them to come back                                                                              |
+| `src/anubis.ts`                                                            | Joins the feed, reads the whole state with one `GET /API/get_device_status:$`, then applies each `{path, value}` change pushed on `/ravenna/settings`. Starts again after 5 s if anything fails. Writes only while connected and in the Music mission, through `outbox.ts`                                                                                                      |
+| `src/outbox.ts`                                                            | Writes on their way: one waiting per control, latest wins, one sent at a time, each control at most every 50 ms; waits up to 2 s for each to come back. Until then it holds the state as it is about to be, which steps and toggles count from                                                                                                                                  |
 | `src/tree.ts`                                                              | Applies a change to the stored state: the three path forms the Anubis uses. Lists kept by id (strips, sends, inputs, buses) merge by id, as the Anubis sends only the items that changed; when such a list adds or leaves out items, `anubis.ts` reads the whole state again a second later                                                                                     |
 | `src/model.ts`                                                             | Strips (in on-screen order, linked pairs), buses and preamps, by the Anubis's own ids                                                                                                                                                                                                                                                                                           |
 | `src/meters.ts`                                                            | Meters, only when the connection's meter options are on: levels and clips of strips and buses (`/ravenna/monitoring_meters`) and analogue I/O (`/ravenna/meter`), gain reduction of dynamics (`dB(in) − dB(out) + makeup`) and de-essers; keeps each meter's last minute so any peak hold up to 60 s can be read; draws the bars for the `level_meter` and `gr_meter` feedbacks |
-| `src/talkback.ts`                                                          | What a TALK key sends on press and release: a tap latches, a hold talks only while held                                                                                                                                                                                                                                                                                         |
+| `src/talkback.ts`                                                          | What a TALK key sends on press and release: a tap latches, a hold talks only while held; and which buses still need talkback turned off after a dropped connection                                                                                                                                                                                                              |
 | `src/selection.ts`                                                         | The selected input the ▲ / ▼ keys step through (connected inputs, on-screen order), kept in the module only; resolves the "Selected input" strip choice                                                                                                                                                                                                                         |
 | `src/variables.ts`, `src/feedbacks.ts`, `src/actions.ts`, `src/presets.ts` | What Companion shows and offers: variables, feedbacks, actions (each built through `writes.ts`) and ready-made buttons                                                                                                                                                                                                                                                          |
 | `src/__tests__/`                                                           | Tests, with a pretend Anubis (`fake-anubis.ts`) serving a trimmed, anonymised copy of the real state                                                                                                                                                                                                                                                                            |
@@ -64,7 +68,14 @@ it isn't designed to. So the module:
   it sends is a snap recall (`recall_from_subset`) onto a channel's EQ,
   dynamics or de-esser; it never stores, renames or deletes a snap.
 - Sends nothing when it connects, not even the UI's request for the full
-  state; it reads the state with GET requests instead.
+  state; it reads the state with GET requests instead. The one exception:
+  when talkback this module turned on should have been turned off while
+  the connection was down (a TALK key let go), it turns it off once it is
+  back, so no mic is left open. Never talkback started elsewhere, or on a
+  different Anubis, or before Companion restarted. A talk-off that got
+  lost while the connection stayed up is sent again, up to five times.
+- Writes only in the Music mission. In any other it shows a warning and
+  refuses every action that would send something.
 - Refuses any strip, bus, preamp or setting that isn't in the Anubis's
   current state, and keeps values inside the ranges the Anubis reports.
 - Sends continuous controls (faders, pan, gain) at most every 50 ms, like
@@ -76,8 +87,8 @@ it isn't designed to. So the module:
   times a second, at a cost in its CPU for each client and each meter
   stream. Peak holds and their reset are the module's own: it never sends
   the Anubis's own meter-hold reset.
-- Logs a warning when the Anubis's firmware differs from the one it was
-  tested on (`2.0.0-RL-26Q2-20260605.2`).
+- Logs a warning when the Anubis's firmware isn't one it was tested on
+  (`2.1.1-RL-26Q4-20261119.2`, `2.0.0-RL-26Q2-20260605.2`).
 
 ## Development
 
@@ -204,6 +215,20 @@ package versions at least three days old.
       compressor threshold stepped and put back (its attack, release and
       ratio are stored outside the web UI's ranges, so they couldn't be
       put back).
+- [x] Sending, reviewed and fixed (0.4.1): every step of a dial counts
+      (steps count from the last value sent, not the last reported);
+      nothing piles up when the Anubis is slow to acknowledge; an older
+      value can't overtake a newer one; a value overtaken by a newer one
+      isn't logged as lost; nothing is written outside the Music mission,
+      and its warning clears by itself; a stopped connection reports
+      nothing more; talkback let go while disconnected is turned off on
+      reconnecting.
+- [x] Try 0.4.1 on a real unit: fast dial turns, two dials at once, and a
+      TALK key let go while the connection is cut. Done 2026-12-28 with the
+      module's own code, not from Companion: every dial landed on the exact
+      level. Found there, and fixed: a talk-off whose answer was lost was
+      remembered after it had worked, so the next reconnection could turn
+      off talkback someone else had started.
 - [ ] Check what units the DYNAMICS bus stores its attack and release in
       (it holds 2 and 200, outside the web UI's µs ranges): turn its
       attack knob in the web UI once, with nothing playing, and read back

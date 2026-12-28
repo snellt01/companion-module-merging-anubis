@@ -121,3 +121,24 @@ export function applyChange(root: JsonObject, path: string, value: Json, onResha
 	}
 	return false
 }
+
+/**
+ * The tree as it would be with one write applied, leaving `root` itself
+ * alone: only the objects and lists along the path are copied. A path that
+ * isn't in the tree changes nothing.
+ */
+export function withChange(root: JsonObject, path: string, value: JsonObject): JsonObject {
+	const steps = parsePath(path)
+	if (!steps) return root
+	const at = (node: Json, i: number): Json => {
+		if (i === steps.length) return isObject(node) ? { ...node, ...value } : node
+		const step = steps[i]
+		if ('key' in step) {
+			return isObject(node) && step.key in node ? { ...node, [step.key]: at(node[step.key], i + 1) } : node
+		}
+		if (!Array.isArray(node)) return node
+		const index = 'index' in step ? step.index : node.findIndex((item) => isObject(item) && item.id === step.id)
+		return index >= 0 && index < node.length ? node.with(index, at(node[index], i + 1)) : node
+	}
+	return at(root, 0) as JsonObject
+}

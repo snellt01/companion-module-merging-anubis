@@ -9,6 +9,7 @@ import { TalkButtons } from '../talkback.js'
 import { fixtureState } from './fake-anubis.js'
 import { MeterStore } from '../meters.js'
 import type { JsonObject } from '../tree.js'
+import { type OnOff, talkToAll, talkToCue } from '../writes.js'
 
 type Captured = { sections: { id: string; definitions: string[] }[]; presets: Record<string, any> }
 
@@ -49,6 +50,10 @@ function build(
 		setFeedbackDefinitions: (f: Record<string, any>) => (feedbacks = f),
 		write: async (b: (m: AnubisModel) => unknown) => {
 			writes.push(b(model))
+		},
+		talk: async (bus: number | 'all', decide: (talking: boolean) => OnOff | null) => {
+			const set = decide(false)
+			writes.push(set && (bus === 'all' ? talkToAll(model, set) : talkToCue(model, bus, set)))
 		},
 	}
 	const instance = self as unknown as ModuleInstance

@@ -1,0 +1,213 @@
+import { InstanceStatus } from '@companion-module/base'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import ModuleInstance from '../main.js'
+import { applyChange } from '../tree.js'
+import { FakeAnubis } from './fake-anubis.js'
+
+// The module itself, as Companion runs it, against the pretend Anubis
+
+const CUE2 = '$._oem_ui_process_engine.music.mixer.busses[?(@.id==3)][0]'
+const sleep = async (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+async function waitFor(check: () => boolean, ms = 8000): Promise<void> {
+	const end = Date.now() + ms
+	while (!check()) {
+		if (Date.now() > end) throw new Error('timed out')
+		await sleep(10)
+	}
+}
+
+/** Companion's side of the module, keeping what the module tells it */
+function host() {
+	const seen = {
+		status: [] as string[],
+		log: [] as string[],
+		actions: {} as Record<string, any>,
+		feedbacks: {} as Record<string, any>,
+	}
+	const calls: Record<string, unknown> = {
+		_isInstanceContext: true,
+		id: 'test',
+		label: 'anubis',
+		upgradeScripts: [],
+	}
+	const context = new Proxy(calls, { get: (t, k) => (k in t ? t[k as string] : () => undefined) })
+	const instance = new ModuleInstance(context)
+	const stand = (name: string, value: unknown) => Object.defineProperty(instance, name, { value })
+	stand('updateStatus', (s: string) => seen.status.push(s))
+	stand('log', (level: string, message: string) => seen.log.push(`${level}: ${message}`))
+	stand('setActionDefinitions', (a: Record<string, any>) => (seen.actions = a))
+	stand('setFeedbackDefinitions', (f: Record<string, any>) => (seen.feedbacks = f))
+	for (const name of [
+		'setPresetDefinitions',
+		'setVariableDefinitions',
+		'setVariableValues',
+		'checkFeedbacks',
+		'checkAllFeedbacks',
+	])
+		stand(name, () => undefined)
+	return { instance, seen }
+}
+
+describe('the module', () => {
+	let fake: FakeAnubis
+	let address: string
+	let instance: ModuleInstance
+	let seen: ReturnType<typeof host>['seen']
+
+	beforeEach(async () => {
+		fake = new FakeAnubis()
+		fake.expectAny = true
+		address = (await fake.start()).replace('http://', '')
+		;({ instance, seen } = host())
+	})
+	afterEach(async () => {
+		await instance.destroy()
+		await fake.close()
+		expect(fake.forbidden).toEqual([])
+	})
+
+	const talkKey = async (event: 'press' | 'release', bus = 3) =>
+		seen.actions.talk_cue_button.callback({ options: { bus, event, hold: 100 } })
+	const talking = () => instance.anubis?.model?.bus(3)?.talking
+	const talkWrites = () => fake.published.filter((c) => c.path === CUE2).map((c) => c.value)
+
+	it('warns outside the Music mission, sends nothing there, and clears the warning when it is back', async () => {
+		applyChange(fake.state, '$.identity', { anubis_mission: 1 })
+		await instance.init({ host: address })
+		await waitFor(() => seen.status.at(-1) === InstanceStatus.UnknownWarning)
+		await seen.actions.strip_mute.callback({ options: { strip: 1210, bus: 0, set: 'toggle' } })
+		await seen.actions.identify.callback({ options: { set: 'on' } })
+		expect(fake.published).toEqual([])
+		expect(seen.log.filter((l) => l.includes('Music mission'))).toHaveLength(2)
+		fake.push('$.identity', { anubis_mission: 3 })
+		await waitFor(() => seen.status.at(-1) === InstanceStatus.Ok)
+		await seen.actions.strip_mute.callback({ options: { strip: 1210, bus: 0, set: 'toggle' } })
+		expect(fake.published).toHaveLength(1)
+	})
+
+	it('keeps showing the failure, and the last known state, until it is connected again', async () => {
+		await instance.init({ host: address })
+		await waitFor(() => seen.status.at(-1) === InstanceStatus.Ok)
+		fake.push(CUE2, { mute: true })
+		await waitFor(() => instance.anubis?.model?.bus(3)?.mute === true)
+		fake.dropClient()
+		await waitFor(() => seen.status.at(-1) === InstanceStatus.ConnectionFailure)
+		instance.selectInput('next')
+		expect(seen.feedbacks.bus_mute.callback({ options: { bus: 3 } })).toBe(true)
+		await waitFor(() => seen.status.at(-1) === InstanceStatus.Ok)
+		// No "connecting" between the failure and the connection
+		expect(seen.status).toEqual(['connecting', 'ok', 'connection_failure', 'ok'])
+	}, 15000)
+
+	it('closes a talk key released while disconnected, once connected again', async () => {
+		await instance.init({ host: address })
+		await waitFor(() => seen.status.at(-1) === InstanceStatus.Ok)
+		await talkKey('press')
+		expect(talking()).toBe(true)
+		await sleep(120)
+		fake.dropClient()
+		await waitFor(() => seen.status.at(-1) === InstanceStatus.ConnectionFailure)
+		await talkKey('release')
+		expect(talkWrites()).toEqual([{ talking_to_cue: true }])
+		await waitFor(() => talking() === false)
+		expect(talkWrites()).toEqual([{ talking_to_cue: true }, { talking_to_cue: false }])
+	}, 15000)
+
+	it('closes it too when the settings were changed while the key was held', async () => {
+		await instance.init({ host: address })
+		await waitFor(() => seen.status.at(-1) === InstanceStatus.Ok)
+		await talkKey('press')
+		await sleep(120)
+		let release = (): void => undefined
+		fake.holdStateReads = new Promise((resolve) => (release = resolve))
+		await instance.configUpdated({ host: address, peakHold: 5 })
+		await talkKey('release')
+		release()
+		await waitFor(() => talking() === false)
+	})
+
+	it('sends nothing on reconnecting for talkback it did not start', async () => {
+		await instance.init({ host: address })
+		await waitFor(() => seen.status.at(-1) === InstanceStatus.Ok)
+		applyChange(fake.state, CUE2, { talking_to_cue: true })
+		fake.push(CUE2, { talking_to_cue: true })
+		await waitFor(() => talking() === true)
+		fake.dropClient()
+		await waitFor(() => seen.status.at(-1) === InstanceStatus.ConnectionFailure)
+		await seen.actions.talk_cue.callback({ options: { bus: 3, set: 'off' } })
+		await waitFor(() => seen.status.at(-1) === InstanceStatus.Ok)
+		await sleep(200)
+		expect(fake.published).toEqual([])
+		expect(talking()).toBe(true)
+	}, 15000)
+
+	it('sends a talk-off again when it was lost but the connection was not', async () => {
+		await instance.init({ host: address })
+		await waitFor(() => seen.status.at(-1) === InstanceStatus.Ok)
+		await talkKey('press')
+		await sleep(120)
+		fake.losePublishes = 2
+		await talkKey('release')
+		expect(talking()).toBe(true)
+		await waitFor(() => talking() === false)
+		expect(talkWrites()).toEqual([{ talking_to_cue: true }, { talking_to_cue: false }])
+		await sleep(2500)
+		expect(talkWrites()).toHaveLength(2)
+		expect(seen.status).toEqual(['connecting', 'ok'])
+	}, 15000)
+
+	it('gives up on a talk-off that keeps getting lost, until it is connected again', async () => {
+		await instance.init({ host: address })
+		await waitFor(() => seen.status.at(-1) === InstanceStatus.Ok)
+		await talkKey('press')
+		await sleep(120)
+		fake.losePublishes = 1000
+		await talkKey('release')
+		await sleep(13000)
+		expect(1000 - fake.losePublishes).toBe(6)
+		fake.losePublishes = 0
+		await sleep(2500)
+		expect(talking()).toBe(true)
+		fake.dropClient()
+		await waitFor(() => talking() === false)
+	}, 30000)
+
+	it('forgets a talk-off that got through after all, and leaves later talkback alone', async () => {
+		await instance.init({ host: address })
+		await waitFor(() => seen.status.at(-1) === InstanceStatus.Ok)
+		await talkKey('press')
+		await sleep(120)
+		fake.losePublishes = 1
+		fake.lostTakeEffect = true
+		await talkKey('release')
+		await waitFor(() => talking() === false)
+		await sleep(2500)
+		const sent = talkWrites().length
+		// Someone else talks to the same bus, and the connection drops
+		applyChange(fake.state, CUE2, { talking_to_cue: true })
+		fake.push(CUE2, { talking_to_cue: true })
+		await waitFor(() => talking() === true)
+		fake.dropClient()
+		await waitFor(() => seen.status.at(-1) === InstanceStatus.ConnectionFailure)
+		await waitFor(() => seen.status.at(-1) === InstanceStatus.Ok)
+		await sleep(300)
+		expect(talking()).toBe(true)
+		expect(talkWrites()).toHaveLength(sent)
+	}, 20000)
+
+	it('leaves one connection when two settings changes overlap', async () => {
+		await instance.init({ host: address })
+		await waitFor(() => seen.status.at(-1) === InstanceStatus.Ok)
+		await Promise.all([
+			instance.configUpdated({ host: address, peakHold: 1 }),
+			instance.configUpdated({ host: address, peakHold: 3 }),
+		])
+		await waitFor(() => seen.status.at(-1) === InstanceStatus.Ok)
+		await sleep(400)
+		fake.received.length = 0
+		await sleep(600)
+		const polling = new Set(fake.received.filter((m) => m.channel === '/meta/connect').map((m) => m.clientId))
+		expect(polling.size).toBe(1)
+	})
+})

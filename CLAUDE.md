@@ -26,14 +26,23 @@ it isn't designed to. In practice:
   `delete_*` / `clear_*`, or network, PTP, NMOS, session or identity
   settings (except `identify`).
 - Send nothing on connect. Subscribe, then read the state with
-  `GET /API/get_device_status:<JSONPath>`.
+  `GET /API/get_device_status:<JSONPath>`. One exception (user,
+  2026-12-21; Companion's docs put no limit on it): `talking_to_cue:
+false` for a bus this module turned on and couldn't turn off while the
+  connection was down (`TalkOffs` in `src/talkback.ts`). Forget it as soon
+  as the state shows talkback off: it must never stop someone else's.
+- Write only in the Music mission (user, 2026-12-21): `AnubisConnection`
+  refuses every write in any other.
 - Before a write, check the strip, bus or preamp exists in the current
   state and the value is in range (strip and bus levels −1445…60 tenths
   of a dB; preamp ranges and available controls from the module's
   `custom.ins.capabilities.channel`, including `*_ro`; honour `lock`).
   After it, check what comes back on `/ravenna/settings`.
 - At most one publish per control every 50 ms (latest value wins), like
-  the web UI.
+  the web UI. All writes go through `src/outbox.ts`; build them from
+  `anubis.target` (the state plus what's on its way), never `model`, or
+  fast dial steps are lost. A write the Anubis reports somewhere else than
+  its own path needs `shows`.
 - Address strips and buses by tree id, never on-screen position.
 
 ## Decisions
@@ -41,7 +50,14 @@ it isn't designed to. In practice:
 - **48 V phantom power is included**, with no opt-in setting; only on
   preamps whose capabilities list 48 V, and not while `lock` is on.
 - **No read-only mode on untested firmware**: log a warning instead.
-  Tested firmware: `2.0.0-RL-26Q2-20260605.2+9abce1f5`.
+  Tested firmware: `2.1.1-RL-26Q4-20261119.2+66bd8ca2` and
+  `2.0.0-RL-26Q2-20260605.2+9abce1f5` (`TESTED_FIRMWARE`; add a version
+  only once its writes have been tested, and update the README with it).
+- **Disconnected: buttons keep their last state** (user, 2026-12-21), with
+  a small error icon in the corner. Companion draws that itself from the
+  connection's status (`showStatusIcons`), so the module only has to keep
+  the status right: `ConnectionFailure` stays up while it retries. Don't
+  add an icon of our own. Meters still go blank.
 - **Faders go to +6 dB** (60), the Anubis's own maximum.
 - **Meters: all of them, opt-in** (user, 2026-12-13; gain reduction only
   from 2026-12-12, no metering before). "Mixer meters", **off by

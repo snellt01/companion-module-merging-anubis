@@ -33,6 +33,23 @@ and clip hold starts again. If the meters stop arriving for 2 seconds (the
 connection dropped), every meter variable and bar goes blank until they
 come back, rather than showing the last level as if it were live.
 
+### When the connection drops
+
+- Buttons keep the last state the Anubis reported, and Companion puts a
+  small red warning triangle in the top right corner of every button that
+  uses this connection until it is back. The triangle is Companion's own:
+  if you don't see it, turn on status icons in Companion's settings, or
+  for one button in its canvas properties. A button that only shows a
+  variable, with no action or feedback of this connection, doesn't get one.
+- Actions are refused, with a line in the log.
+- If a TALK key is let go while the connection is down, talkback is turned
+  off as soon as the connection is back. Only talkback this module turned
+  on is, and not if Companion itself was restarted meanwhile.
+- If turning talkback off fails while the connection stays up, the module
+  tries again every few seconds, up to five times.
+- An orange triangle means the Anubis isn't in the Music mission. Nothing
+  is sent to it until it is.
+
 ### Feedbacks
 
 - **Strip: muted / solo**: a strip on a chosen bus. A linked pair shown
@@ -208,8 +225,8 @@ Numbers in the names are the Anubis's own ids (MIC 1 is 1000, MIC 2 is
 - The fader actions work on music, DAW and effect return strips (the
   others have no fader on the Anubis), on any bus the strip is shown on.
   A linked pair moves together, as its shared fader does, keeping any
-  difference between its two sides' own levels. Several moves
-  within 50 ms send only the last.
+  difference between its two sides' own levels. Fast moves send only the
+  latest level, at most every 50 ms, but every step counts.
 - **Strip: pan** (to a position, -100 left to 100 right) and **Strip: pan
   left or right** (by a step, negative is left). As on the Anubis, pan
   can only be changed on MIXER, MIXER-ALT and a cue bus following the
