@@ -19,18 +19,21 @@ the Anubis's own web UI would let you change them.
   de-esser in use is reducing the level (de-essers only with the Anubis's
   de-esser licence, as its web UI shows them only then). The Anubis sends all its meters,
   10 times a second, to every client that asks, which costs it a little
-  CPU for each one: leave this off unless you use the meters.
+  CPU for each one. With this on, the module asks for them only while a
+  button uses a meter. A button on any page counts, whether or not it's
+  showing; the meters stop a few seconds after the last one is removed.
 - **Analogue I/O meters** (off by default; with the mixer meters on): also
   receive the router's meters, for the levels of the analogue inputs (the
   preamps, before the mixer) and outputs (line outs, headphones). A second
-  stream from the Anubis, with its own CPU cost.
+  stream from the Anubis, with its own CPU cost, and also asked for only
+  while a button uses one of them.
 - **Peak hold** (seconds, 0 to 60, default 2; 0 is no hold): how long a
   peak stays before it falls back, and how long a clip shows. Each meter
   button can set its own instead.
 
 Changing any of these settings reconnects to the Anubis, so every peak
 and clip hold starts again. If the meters stop arriving for 2 seconds (the
-connection dropped), every meter variable and bar goes blank until they
+connection dropped), every meter reading and bar goes blank until they
 come back, rather than showing the last level as if it were live.
 
 ### When the connection drops
@@ -106,7 +109,7 @@ come back, rather than showing the last level as if it were live.
   the Anubis's own web UI shows it: no EQ, dynamics, pan or mute in it,
   and off below -72 dB or where the strip isn't on that bus. The bus can
   be an expression, so the meter can follow a page's bus choice. Bars
-  only: the level variables stay pre-fader.
+  only: the level values stay pre-fader.
 - **Meters: gain-reduction bar** (with the meters on): a strip's or bus's
   dynamics, or a strip's de-esser, as a bar growing down from the top
   (or leftwards along the bottom) as gain reduction rises, red, with a
@@ -116,8 +119,11 @@ come back, rather than showing the last level as if it were live.
   connector clipped (either side of a pair) within the peak hold. By
   default it turns the button's text red; the level presets use it so
   their readings go red while a clip is held.
+- **Meters: level as a value** and **Meters: gain reduction as a value**
+  (with the meters on): not a colour but a value, for a local variable of
+  the button (see "Showing a meter reading").
 
-The three meter feedbacks can each have their **own peak hold** (0 to 60
+The meter feedbacks can each have their **own peak hold** (0 to 60
 seconds) instead of the connection's, so one button can hold peaks for
 10 seconds while another shows no hold. On a layered button the bars
 need somewhere to go: add an Image element to the button, then in the
@@ -163,7 +169,8 @@ Numbers in the names are the Anubis's own ids (MIC 1 is 1000, MIC 2 is
   Pan can differ from bus to bus; on buses where the Anubis links pan
   to the mix, it's the value the web UI shows greyed out. Mute and solo
   on other buses are in the feedbacks.
-- `bus_<id>_name`, `_gain` (master, dB), `_mute`, `_dim`, `_mono`,
+- `bus_<id>_name`, `_gain` (master, dB), `_mute`,
+  `_dim` and `_mono` on the buses that have those buttons,
   `_talk` on cue buses with a TALK button, and on monitor and cue buses
   `_soundid` (the SoundID profile's name, empty when off) and
   `_soundid_target` (its target mode: Flat, Custom or TranslationCheck)
@@ -175,25 +182,8 @@ Numbers in the names are the Anubis's own ids (MIC 1 is 1000, MIC 2 is
   and where the preamp has them `_48v`, `_pad` and `_lift` (boost, which
   the Anubis stores as `lift`)
 - `device_name`, `firmware`, `identify`
-- With the meters on, levels in dBFS to a tenth (`-∞` for silence, as text, so test for it
-  before comparing a level as a number), each
-  with `_peak` (the highest within the connection's peak hold) and
-  `_clip` (clipped within it):
-  - `level_strip_<id>` for each strip shown in the mixer (each side of a
-    linked pair has its own)
-  - `level_bus_<id>_l` and `level_bus_<id>_r` for each bus
-  - with the analogue I/O meters on, `level_io_<module>_<n>` for each
-    channel of each analogue input and output (`n` from 1), named in the
-    variables list ("Combo 1 in", "Headphone 1 L out")
-- With the meters on, gain reduction in dB to a tenth (0 when nothing is
-  reduced or the input is below about -70 dBFS), each with `_peak`:
-  `gr_strip_<id>` for each strip with dynamics on (a linked pair once,
-  the larger of its two sides), `gr_bus_<id>` for each bus with dynamics
-  on, and `deesser_strip_<id>` for each strip with its de-esser on (with the
-  de-esser licence). The
-  Anubis sends no gain-reduction value itself: it is worked out from the
-  stage's input and output levels (and the dynamics' makeup gain).
-  Meters are sample snapshots every 100 ms, so short peaks can be missed.
+
+Meter readings aren't variables: see "Showing a meter reading".
 
 **Levels are numbers** in dB, so they can be compared and calculated with:
 `$(anubis:strip_1000_gain) > -10`. A fader at the bottom (-inf) is -144.5.
@@ -214,6 +204,42 @@ button asks for the one it shows.
 
 Levels, frequencies (Hz), times (ms), ratios and Q are numbers; on, in and
 linked are true or false. A setting that isn't there is empty.
+
+#### Showing a meter reading
+
+Meters change ten times a second, so they aren't variables either:
+
+1. On the button, add a **local variable** of the feedback kind, and choose
+   **Meters: level as a value** or **Meters: gain reduction as a value**.
+2. Choose the channel, and whether to show it now, its peak or (for a
+   level) whether it clipped. Each side of a linked pair, a bus or a stereo
+   connector is a channel of its own.
+3. Show it as `$(local:<name>)`.
+
+- **Levels** are dBFS to a tenth, or the text `-∞` for silence: test for
+  that before comparing a level as a number. A strip's level is pre-fader.
+- **Gain reduction** is dB to a tenth: 0 when nothing is reduced or the
+  input is below about -70 dBFS. It covers each strip and bus with its
+  dynamics on, and each strip with its de-esser on (with the de-esser
+  licence). The Anubis sends no gain-reduction value itself: it is worked
+  out from the stage's input and output levels (and the dynamics' makeup
+  gain).
+- Meters are snapshots every 100 ms, so short peaks can be missed.
+- To follow a page's choice of channel, make the channel an expression that
+  gives its id: `level_strip_<id>`, `level_bus_<id>_l` or `_r`,
+  `level_io_<module>_<n>`, `gr_strip_<id>`, `gr_bus_<id>` or
+  `deesser_strip_<id>`.
+
+The meter presets come with this done.
+
+#### Changing over from 0.5
+
+- The meter variables are gone. Use the values above: the channel is the
+  old variable's name without `_peak` or `_clip`, which are now a choice
+  beside it. Buttons made from the meter presets keep their bar, but lose
+  the figures in their text: place the preset again.
+- `bus_<id>_dim` and `bus_<id>_mono` are only there for buses that have
+  those buttons.
 
 #### Changing over from 0.4
 

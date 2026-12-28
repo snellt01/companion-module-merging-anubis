@@ -1,7 +1,6 @@
 import type { CompanionVariableDefinitions, CompanionVariableValues } from '@companion-module/base'
 import type ModuleInstance from './main.js'
 import { type AnubisModel, formatGain, INPUT_MODES, pairName } from './model.js'
-import type { DynamicsBlock, LevelMeter } from './meters.js'
 import { selectedInput } from './selection.js'
 
 export type VariablesSchema = CompanionVariableValues
@@ -11,7 +10,9 @@ export type VariablesSchema = CompanionVariableValues
 // draws it); mute and solo there are in the feedbacks. Levels are numbers
 // (dB, -144.5 for -inf), with the text the web UI shows beside them in
 // *_gain_text. The settings of each EQ and dynamics are not variables but
-// value feedbacks (processing.ts): there would be over a thousand.
+// value feedbacks (processing.ts): there would be over a thousand. Nor are
+// the meters (level_value and gr_value): they change ten times a second, so
+// only the ones a button shows are sent to Companion.
 const MIXER_BUS = 0
 
 /** The sends, other than MIXER's, that get their own variables */
@@ -20,27 +21,10 @@ function otherSends(model: AnubisModel, strip: ReturnType<AnubisModel['strips']>
 }
 
 export function UpdateVariableDefinitions(self: ModuleInstance): void {
-	self.setVariableDefinitions(variableDefinitions(self.anubis?.model ?? null, self.grBlocks, self.levelMeters))
+	self.setVariableDefinitions(variableDefinitions(self.anubis?.model ?? null))
 }
 
-/**
- * A meter's variables: the reading itself is `<key>` (`gr_strip_<id>`,
- * `deesser_strip_<id>`, `level_bus_<id>_l` …), its peak `<key>_peak`, and
- * a level's clip `<key>_clip`.
- */
-export function meterVariable(key: string, what: 'value' | 'peak' | 'clip' = 'value'): string {
-	return what === 'value' ? key : `${key}_${what}`
-}
-
-/**
- * Variable definitions. `grBlocks` and `levelMeters`: what is metered
- * (empty unless the connection's meters are on).
- */
-export function variableDefinitions(
-	model: AnubisModel | null,
-	grBlocks: DynamicsBlock[] = [],
-	levelMeters: LevelMeter[] = [],
-): CompanionVariableDefinitions<VariablesSchema> {
+export function variableDefinitions(model: AnubisModel | null): CompanionVariableDefinitions<VariablesSchema> {
 	const defs: CompanionVariableDefinitions<VariablesSchema> = {
 		device_name: { name: 'Anubis name' },
 		firmware: { name: 'Anubis firmware version' },
@@ -89,8 +73,11 @@ export function variableDefinitions(
 		defs[`bus_${b.id}_gain`] = { name: `${b.name}: master level (dB)` }
 		defs[`bus_${b.id}_gain_text`] = { name: `${b.name}: master level, as text` }
 		defs[`bus_${b.id}_mute`] = { name: `${b.name}: muted` }
-		defs[`bus_${b.id}_dim`] = { name: `${b.name}: dimmed` }
-		defs[`bus_${b.id}_mono`] = { name: `${b.name}: mono` }
+		// Only the buses with these buttons (the monitors, and a cue bus following the mix)
+		if (b.monitors) {
+			defs[`bus_${b.id}_dim`] = { name: `${b.name}: dimmed` }
+			defs[`bus_${b.id}_mono`] = { name: `${b.name}: mono` }
+		}
 		if (b.hasTalk) defs[`bus_${b.id}_talk`] = { name: `${b.name}: talkback on` }
 		if (b.hasCueToMonitors) defs[`bus_${b.id}_mon_to_cue`] = { name: `${b.name}: M > C on` }
 		if (model.busEq(b.id)) defs[`bus_${b.id}_eq`] = { name: `${b.name}: EQ on` }
@@ -114,19 +101,6 @@ export function variableDefinitions(
 		defs[`preamp_${p.inputId}_lowcut`] = { name: `${p.name} preamp: low cut` }
 		defs[`preamp_${p.inputId}_cut`] = { name: `${p.name} preamp: cut` }
 		defs[`preamp_${p.inputId}_lock`] = { name: `${p.name} preamp: locked` }
-	}
-	for (const b of grBlocks) {
-		const what = `${b.kind === 'bus' ? `${b.name} bus` : b.name}: ${b.stage === 'deesser' ? 'de-esser' : 'dynamics'} gain reduction`
-		defs[meterVariable(b.key)] = { name: `${what} (dB)` }
-		defs[meterVariable(b.key, 'peak')] = { name: `${what}, peak hold (dB)` }
-	}
-	for (const meter of levelMeters) {
-		for (const c of meter.channels) {
-			const what = meter.kind === 'bus' ? `${c.name} bus` : c.name
-			defs[meterVariable(c.key)] = { name: `${what}: level (dBFS)` }
-			defs[meterVariable(c.key, 'peak')] = { name: `${what}: level, peak hold (dBFS)` }
-			defs[meterVariable(c.key, 'clip')] = { name: `${what}: clipped within the peak hold` }
-		}
 	}
 	return defs
 }
@@ -192,8 +166,10 @@ export function variableValues(model: AnubisModel, selected: number | null = nul
 		values[`bus_${b.id}_gain`] = b.masterGain / 10
 		values[`bus_${b.id}_gain_text`] = formatGain(b.masterGain)
 		values[`bus_${b.id}_mute`] = b.mute
-		values[`bus_${b.id}_dim`] = b.dim
-		values[`bus_${b.id}_mono`] = b.mono
+		if (b.monitors) {
+			values[`bus_${b.id}_dim`] = b.dim
+			values[`bus_${b.id}_mono`] = b.mono
+		}
 		if (b.hasTalk) values[`bus_${b.id}_talk`] = b.talking
 		if (b.hasCueToMonitors) values[`bus_${b.id}_mon_to_cue`] = b.monitorsToCue
 		const eq = model.busEq(b.id)

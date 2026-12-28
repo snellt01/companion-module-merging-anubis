@@ -9,6 +9,7 @@ import { TalkButtons } from '../talkback.js'
 import { fixtureState } from './fake-anubis.js'
 import { variableDefinitions } from '../variables.js'
 import { MeterStore } from '../meters.js'
+import { MeterUse } from '../meter-use.js'
 import type { JsonObject } from '../tree.js'
 import { type OnOff, talkToAll, talkToCue } from '../writes.js'
 
@@ -71,6 +72,7 @@ function build(
 		grBlocks: meters ? model.dynamicsBlocks() : [],
 		levelMeters: meters ? model.levelMeters(false) : [],
 		meterStore: new MeterStore(0),
+		meterUse: new MeterUse(() => undefined),
 		resetMeterPeaks: () => undefined,
 		talkButtons: new TalkButtons(),
 		setPresetDefinitions: (sections: Captured['sections'], presets: Captured['presets']) => {
@@ -228,7 +230,11 @@ describe('presets', () => {
 			'gr_bus_8_bar',
 		])
 		const bar = captured.presets.gr_strip_1000_bar
-		expect(bar.style.text).toBe('MIC 1\nGR $(anubis:gr_strip_1000)\npk $(anubis:gr_strip_1000_peak)')
+		expect(bar.style.text).toBe('MIC 1\nGR $(local:gr)\npk $(local:gr_peak)')
+		expect(bar.localVariables).toMatchObject([
+			{ variableType: 'feedback', variableName: 'gr', feedbackId: 'gr_value', options: { what: 'gr' } },
+			{ variableName: 'gr_peak', options: { block: 'gr_strip_1000', what: 'peak' } },
+		])
 		expect(bar.feedbacks).toEqual([
 			{
 				feedbackId: 'gr_meter',
@@ -251,7 +257,12 @@ describe('presets', () => {
 		])
 		expect(captured.sections.find((s) => s.id === 'meters_bus')?.definitions[0]).toBe('level_bus_0')
 		const pair = captured.presets.level_strip_1002
-		expect(pair.style.text).toBe('LINE 1/2\n$(anubis:level_strip_1002_peak)\n$(anubis:level_strip_1003_peak)')
+		expect(pair.style.text).toBe('LINE 1/2\n$(local:peak_1)\n$(local:peak_2)')
+		expect(pair.localVariables).toMatchObject([
+			{ variableName: 'peak_1', feedbackId: 'level_value', options: { channel: 'level_strip_1002', what: 'peak' } },
+			{ variableName: 'peak_2', feedbackId: 'level_value', options: { channel: 'level_strip_1003', what: 'peak' } },
+		])
+		expect(captured.presets.level_strip_1000.style.text).toBe('MIC 1\n$(local:peak)')
 		expect(pair.style.alignment).toBe('center:top')
 		expect(pair.feedbacks[0].feedbackId).toBe('level_meter')
 		expect(pair.feedbacks[0].options).toMatchObject({ position: 'right', width: 8 })

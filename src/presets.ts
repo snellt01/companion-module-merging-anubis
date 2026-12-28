@@ -31,7 +31,6 @@ import type ModuleInstance from './main.js'
 import type { ModuleSchema } from './main.js'
 import { DEFAULT_HOLD_MS } from './talkback.js'
 import { SELECTED_INPUT } from './selection.js'
-import { meterVariable } from './variables.js'
 import type { LevelMeter } from './meters.js'
 import type { Bus } from './model.js'
 
@@ -482,11 +481,21 @@ export function UpdatePresets(self: ModuleInstance): void {
 	const levelSections: Record<LevelMeter['kind'], string[]> = { strip: [], bus: [], io: [] }
 	for (const meter of self.levelMeters) {
 		const key = `level_${meter.key}`
-		const peaks = meter.channels.map((c) => v(meterVariable(c.key, 'peak')))
+		// Each channel's peak, in a local variable of the button
+		const peaks = meter.channels.map((c, i) => ({
+			variableName: meter.channels.length === 1 ? 'peak' : `peak_${i + 1}`,
+			channel: c.key,
+		}))
 		presets[key] = {
 			type: 'simple',
 			name: `${levelLabel(meter)}: level`,
-			style: meterText(`${meter.name}\n${peaks.join('\n')}`),
+			style: meterText([meter.name, ...peaks.map((p) => `$(local:${p.variableName})`)].join('\n')),
+			localVariables: peaks.map(({ variableName, channel }) => ({
+				variableType: 'feedback',
+				variableName,
+				feedbackId: 'level_value',
+				options: { channel, what: 'peak', ownHold: false, hold: 2 },
+			})),
 			steps: [reset],
 			feedbacks: [
 				{
@@ -535,12 +544,16 @@ export function UpdatePresets(self: ModuleInstance): void {
 		const name = grLabel(block)
 		// "GR" for dynamics, "DS" for a de-esser
 		const tag = block.stage === 'deesser' ? 'DS' : 'GR'
-		const now = v(meterVariable(block.key))
-		const peak = v(meterVariable(block.key, 'peak'))
 		presets[`${block.key}_bar`] = {
 			type: 'simple',
 			name: `${name}: gain reduction`,
-			style: meterText(`${block.name}\n${tag} ${now}\npk ${peak}`),
+			style: meterText(`${block.name}\n${tag} $(local:gr)\npk $(local:gr_peak)`),
+			localVariables: (['gr', 'peak'] as const).map((what) => ({
+				variableType: 'feedback',
+				variableName: what === 'gr' ? 'gr' : 'gr_peak',
+				feedbackId: 'gr_value',
+				options: { block: block.key, what, ownHold: false, hold: 2 },
+			})),
 			steps: [reset],
 			feedbacks: [
 				{

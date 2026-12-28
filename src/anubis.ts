@@ -20,7 +20,7 @@ export interface AnubisEvents {
 	loaded(model: AnubisModel): void
 	/** One or more changes were applied */
 	changed(model: AnubisModel): void
-	/** A meter push (only when `meters` or `ioMeters` is on), as the Anubis sent it on `channel` */
+	/** A meter push, as the Anubis sent it on `channel` (only the channels asked for with `setMeters`) */
 	meters?(channel: string, value: Json): void
 }
 
@@ -30,10 +30,8 @@ export interface AnubisOptions {
 	retryMs?: number
 	/** How long to wait for a write to come back (default 2 s) */
 	confirmMs?: number
-	/** Also subscribe to the mixer's meters (levels, gain reduction); off by default */
-	meters?: boolean
-	/** Also subscribe to the router's meters (analogue I/O); off by default */
-	ioMeters?: boolean
+	/** How long before a meter subscription that failed is tried again (default 5 s) */
+	meterRetryMs?: number
 }
 
 type Change = { path: string; value: Json }
@@ -62,6 +60,13 @@ export class AnubisConnection {
 	private rereadTimer: ReturnType<typeof setTimeout> | null = null
 	// Changes that arrive while the state is read again; applied on top of it.
 	private rereading: Change[] | null = null
+	// The meter channels asked for, and those subscribed to on this connection
+	private metersWanted = new Set<string>()
+	private readonly metersJoined = new Set<string>()
+	private metersChanging = false
+	// A failure was logged on this connection: once is enough
+	private meterFailed = false
+	private meterRetry: ReturnType<typeof setTimeout> | null = null
 
 	constructor(
 		private readonly options: AnubisOptions,
@@ -109,9 +114,60 @@ export class AnubisConnection {
 		await this.listener?.stop()
 	}
 
+	/**
+	 * The meter channels to receive (none at first). Can change at any time:
+	 * a channel is subscribed to, or its subscription ended, while the
+	 * connection stays up, and what's asked for is asked for again after
+	 * reconnecting.
+	 */
+	setMeters(channels: string[]): void {
+		this.metersWanted = new Set(channels.filter((c) => c === METER_CHANNEL || c === IO_METER_CHANNEL))
+		void this.changeMeters()
+	}
+
+	/** Subscribe and unsubscribe, one at a time, until what's joined is what's wanted */
+	private async changeMeters(): Promise<void> {
+		const listener = this.listener
+		if (this.metersChanging || !this.ready || !listener) return
+		this.metersChanging = true
+		try {
+			while (this.ready && this.listener === listener) {
+				const join = [...this.metersWanted].find((c) => !this.metersJoined.has(c))
+				const leave = [...this.metersJoined].find((c) => !this.metersWanted.has(c))
+				const channel = join ?? leave
+				if (channel === undefined) break
+				await listener.setSubscribed(channel, channel === join)
+				if (this.listener !== listener) break
+				if (channel === join) this.metersJoined.add(channel)
+				else this.metersJoined.delete(channel)
+			}
+		} catch (e) {
+			if (this.ready && this.listener === listener) {
+				this.events.log(
+					this.meterFailed ? 'debug' : 'warn',
+					`Couldn't start or stop the meters, trying again: ${e instanceof Error ? e.message : String(e)}`,
+				)
+				this.meterFailed = true
+				if (this.meterRetry) clearTimeout(this.meterRetry)
+				this.meterRetry = setTimeout(() => {
+					this.meterRetry = null
+					void this.changeMeters()
+				}, this.options.meterRetryMs ?? 5000)
+			}
+		} finally {
+			this.metersChanging = false
+		}
+		// Connected again meanwhile: that connection's own call found this one busy
+		if (this.listener !== listener) void this.changeMeters()
+	}
+
 	/** No more writes, and none on its way will be reported back */
 	private disconnected(): void {
 		this.ready = false
+		this.metersJoined.clear()
+		this.meterFailed = false
+		if (this.meterRetry) clearTimeout(this.meterRetry)
+		this.meterRetry = null
 		if (this.rereadTimer) clearTimeout(this.rereadTimer)
 		this.rereadTimer = null
 		this.outbox.clear('The connection to the Anubis dropped')
@@ -179,10 +235,7 @@ export class AnubisConnection {
 			this.events.status('connecting')
 			try {
 				this.early = []
-				const channels = ['/ravenna/settings', '/ravenna/errors']
-				if (this.options.meters) channels.push(METER_CHANNEL)
-				if (this.options.ioMeters) channels.push(IO_METER_CHANNEL)
-				await listener.join(channels)
+				await listener.join(['/ravenna/settings', '/ravenna/errors'])
 				const listening = listener.listen()
 				listening.catch(() => undefined) // awaited below
 				const tree = await this.readState()
@@ -193,6 +246,7 @@ export class AnubisConnection {
 				this.ready = true
 				this.events.status('ok')
 				this.events.loaded(new AnubisModel(tree))
+				void this.changeMeters()
 				await listening
 			} catch (e) {
 				if (this.running) {
@@ -235,7 +289,7 @@ export class AnubisConnection {
 			return
 		}
 		if (message.channel === METER_CHANNEL || message.channel === IO_METER_CHANNEL) {
-			const wanted = message.channel === METER_CHANNEL ? this.options.meters : this.options.ioMeters
+			const wanted = this.metersWanted.has(message.channel)
 			if (wanted && this.ready && isChange(message.data)) this.events.meters?.(message.channel, message.data.value)
 			return
 		}

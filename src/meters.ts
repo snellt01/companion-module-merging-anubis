@@ -1,6 +1,7 @@
 // Meters: levels, clips and gain reduction, from the Anubis's meter pushes.
 //
-// Only when the connection asks for them (both options are off by default):
+// Only when the connection allows them (both options are off by default) and
+// a button uses them (meter-use.ts):
 //
 // - "Mixer meters" subscribes to /ravenna/monitoring_meters, which the
 //   Anubis pushes every 100 ms with every meter of the Music mission at
@@ -46,10 +47,10 @@ export function postFaderDb(db: number, sendGainTenths: number | undefined): num
 	return Math.max(FLOOR_DB, db + sendGainTenths / 10)
 }
 
-/** What a level variable shows for silence (a reading at the floor) */
+/** What a level reads as for silence (a reading at the floor) */
 export const SILENCE = '-∞'
 
-/** A level variable's value: dBFS, or "-∞" for silence */
+/** A level as a value to show: dBFS, or "-∞" for silence */
 export function levelValue(db: number | undefined): number | string | undefined {
 	return db !== undefined && db <= FLOOR_DB ? SILENCE : db
 }
@@ -62,7 +63,7 @@ const CLIP_BIT = 2
 
 /** One dynamics or de-esser stage the module meters for gain reduction: an input (a linked pair as one) or a bus */
 export interface DynamicsBlock {
-	/** Variable name and option value: `gr_strip_<id>`, `gr_bus_<id>` or `deesser_strip_<id>` */
+	/** Option value: `gr_strip_<id>`, `gr_bus_<id>` or `deesser_strip_<id>` */
 	key: string
 	kind: 'strip' | 'bus'
 	stage: 'dynamics' | 'deesser'
@@ -82,9 +83,9 @@ export type ChannelSource =
 	| { from: 'io'; module: number; direction: 'ins' | 'outs'; index: number }
 
 export interface LevelChannel {
-	/** Variable name: `level_strip_<id>`, `level_bus_<id>_l`, `level_io_<module>_<n>` */
+	/** Option value: `level_strip_<id>`, `level_bus_<id>_l`, `level_io_<module>_<n>` */
 	key: string
-	/** Label for its variables */
+	/** Label for its own level */
 	name: string
 	source: ChannelSource
 }
@@ -303,7 +304,14 @@ export class MeterStore {
 
 	/** Forget meters that are gone */
 	retain(keys: Set<string>): void {
-		for (const key of [...this.history.keys()]) if (!keys.has(key)) this.history.delete(key)
+		this.forget((key) => !keys.has(key))
+	}
+
+	/** Forget the readings of these meters; false when there were none */
+	forget(which: (key: string) => boolean): boolean {
+		const keys = [...this.history.keys()].filter(which)
+		for (const key of keys) this.history.delete(key)
+		return keys.length > 0
 	}
 
 	clear(): void {

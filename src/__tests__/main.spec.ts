@@ -2,6 +2,7 @@ import { InstanceStatus } from '@companion-module/base'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import ModuleInstance from '../main.js'
 import { applyChange } from '../tree.js'
+import { METER_CHANNEL } from '../meters.js'
 import { FakeAnubis } from './fake-anubis.js'
 
 // The module itself, as Companion runs it, against the pretend Anubis
@@ -24,6 +25,8 @@ function host() {
 		log: [] as string[],
 		actions: {} as Record<string, any>,
 		feedbacks: {} as Record<string, any>,
+		variables: {} as Record<string, unknown>,
+		checked: [] as string[],
 	}
 	const calls: Record<string, unknown> = {
 		_isInstanceContext: true,
@@ -38,14 +41,10 @@ function host() {
 	stand('log', (level: string, message: string) => seen.log.push(`${level}: ${message}`))
 	stand('setActionDefinitions', (a: Record<string, any>) => (seen.actions = a))
 	stand('setFeedbackDefinitions', (f: Record<string, any>) => (seen.feedbacks = f))
-	for (const name of [
-		'setPresetDefinitions',
-		'setVariableDefinitions',
-		'setVariableValues',
-		'checkFeedbacks',
-		'checkAllFeedbacks',
-	])
+	for (const name of ['setPresetDefinitions', 'setVariableDefinitions', 'checkFeedbacks', 'checkAllFeedbacks'])
 		stand(name, () => undefined)
+	stand('setVariableValues', (v: Record<string, unknown>) => Object.assign(seen.variables, v))
+	stand('checkFeedbacksById', (...ids: string[]) => seen.checked.push(...ids))
 	return { instance, seen }
 }
 
@@ -215,6 +214,51 @@ describe('the module', () => {
 		expect(talking()).toBe(true)
 		expect(talkWrites()).toHaveLength(sent)
 	}, 20000)
+
+	const push = (db: number) =>
+		fake.pushOn(METER_CHANNEL, '$._oem_ui_process_engine.music_meters', {
+			strips: [{ id: 1000, levels: [Math.round(65536 * 10 ** (db / 20))] }],
+			busses: [],
+			dyn_in: [],
+			dyn_out: [],
+		})
+	const peak = (id: string) =>
+		seen.feedbacks.level_value.callback({
+			id,
+			options: { channel: 'level_strip_1000', what: 'peak', ownHold: false, hold: 2 },
+		})
+	const metered = () => fake.subscribedNow().includes(METER_CHANNEL)
+
+	it('asks for meters only while a button reads them, and sends them only to that button', async () => {
+		await instance.init({ host: address, meters: true })
+		await waitFor(() => seen.status.at(-1) === InstanceStatus.Ok)
+		await sleep(200)
+		expect(metered()).toBe(false)
+		expect(peak('button')).toBeNull()
+		await waitFor(metered)
+		push(-10)
+		await waitFor(() => peak('button') === -10)
+		expect(new Set(seen.checked)).toEqual(new Set(['button']))
+		expect(Object.keys(seen.variables).some((k) => /^(level|gr)_/.test(k))).toBe(false)
+		// Pushes that stop leave no level that looks live
+		seen.checked.length = 0
+		await waitFor(() => seen.checked.length > 0)
+		expect(peak('button')).toBeNull()
+		seen.feedbacks.level_value.unsubscribe({ id: 'button' })
+		await waitFor(() => !metered())
+		expect(seen.status).toEqual(['connecting', 'ok'])
+		expect(fake.published).toEqual([])
+	}, 15000)
+
+	it('asks for no meters while the connection has them off, and for those in use once they are on', async () => {
+		await instance.init({ host: address })
+		await waitFor(() => seen.status.at(-1) === InstanceStatus.Ok)
+		peak('button')
+		await sleep(200)
+		expect(metered()).toBe(false)
+		await instance.configUpdated({ host: address, meters: true })
+		await waitFor(metered)
+	}, 15000)
 
 	it('leaves one connection when two settings changes overlap', async () => {
 		await instance.init({ host: address })

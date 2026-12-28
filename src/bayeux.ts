@@ -1,8 +1,8 @@
 // A small Bayeux (CometD) client over long-polling, for the Anubis's web UI
 // API at http://<anubis>/cometd.
 //
-// It sends the protocol's own messages (handshake, subscribe, connect,
-// disconnect) and one kind of publish: a write from the module's fixed list
+// It sends the protocol's own messages (handshake, subscribe, unsubscribe,
+// connect, disconnect) and one kind of publish: a write from the module's fixed list
 // (writes.ts) on /service/ravenna/settings, checked again here before it
 // goes. Nothing else.
 
@@ -24,7 +24,13 @@ export interface BayeuxMessage {
 	connectionType?: string
 }
 
-const META_CHANNELS = new Set(['/meta/handshake', '/meta/subscribe', '/meta/connect', '/meta/disconnect'])
+const META_CHANNELS = new Set([
+	'/meta/handshake',
+	'/meta/subscribe',
+	'/meta/unsubscribe',
+	'/meta/connect',
+	'/meta/disconnect',
+])
 const SETTINGS_CHANNEL = '/service/ravenna/settings'
 // Allowance on top of the server's long-poll timeout, as the web UI uses.
 const MAX_NETWORK_DELAY = 5000
@@ -45,8 +51,8 @@ export class BayeuxListener {
 	private interval = 0
 	private cookie = ''
 	private readonly abort = new AbortController()
-	// The last publish queued; the next waits for it
-	private publishing: Promise<void> = Promise.resolve()
+	// The last message queued beside the long poll; the next waits for it
+	private sending: Promise<void> = Promise.resolve()
 
 	constructor(
 		private readonly baseUrl: string,
@@ -142,8 +148,24 @@ export class BayeuxListener {
 	 */
 	async publish(data: { path: string; value: JsonObject }): Promise<void> {
 		if (!isAllowedWrite(data)) throw new Error(`refusing to publish ${JSON.stringify(data)}`)
-		const sent = this.publishing.then(async () => this.publishNow(data))
-		this.publishing = sent.catch(() => undefined)
+		return this.inTurn(async () => this.publishNow(data))
+	}
+
+	/** Subscribe to one more channel while listening, or end a subscription: in turn with the publishes */
+	async setSubscribed(subscription: string, on: boolean): Promise<void> {
+		const channel = on ? '/meta/subscribe' : '/meta/unsubscribe'
+		return this.inTurn(async () => {
+			if (!this.clientId || this.stopped) throw new BayeuxError('not connected')
+			const replies = await this.send({ channel, subscription }, MAX_NETWORK_DELAY)
+			// What came with the reply first: it counts even if this was refused
+			this.deliver(replies)
+			this.reply(replies, channel)
+		})
+	}
+
+	private async inTurn(send: () => Promise<void>): Promise<void> {
+		const sent = this.sending.then(send)
+		this.sending = sent.catch(() => undefined)
 		return sent
 	}
 

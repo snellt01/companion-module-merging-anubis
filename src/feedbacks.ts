@@ -23,6 +23,7 @@ import {
 	type DynamicsBlock,
 	FLOOR_DB,
 	type LevelMeter,
+	levelValue,
 	MAX_HOLD_S,
 } from './meters.js'
 
@@ -131,6 +132,12 @@ export type FeedbacksSchema = {
 			HoldOptions
 	}
 	meter_clip: { type: 'boolean'; options: { meter: string } & HoldOptions }
+	level_value: {
+		type: 'value'
+		options: { channel: string; what: 'level' | 'peak' | 'clip' } & HoldOptions
+		result: SettingValue
+	}
+	gr_value: { type: 'value'; options: { block: string; what: 'gr' | 'peak' } & HoldOptions; result: SettingValue }
 }
 
 /** Where a meter bar goes: up the right side, or along the bottom; its size is a percentage of the button */
@@ -252,6 +259,13 @@ function levelChoices(self: ModuleInstance): DropdownChoice<string>[] {
 	return self.levelMeters.map((m) => ({ id: m.key, label: levelLabel(m) }))
 }
 
+/** Each channel with a level of its own: "VOX", "MIXER L (bus)", "Combo 1 in" */
+function channelChoices(self: ModuleInstance): DropdownChoice<string>[] {
+	return self.levelMeters.flatMap((m) =>
+		m.channels.map((c) => ({ id: c.key, label: m.kind === 'bus' ? `${c.name} (bus)` : c.name })),
+	)
+}
+
 /** For feedbacks: SoundID on with any profile */
 export const ANY_PROFILE = -2
 
@@ -331,6 +345,10 @@ export function UpdateFeedbacks(self: ModuleInstance): void {
 	const send = (o: StripOptions) => stripOf(o.strip)?.sends.get(Number(o.bus))
 	const bus = (o: BusOptions) => model()?.bus(Number(o.bus))
 	const preamp = (id: number): Preamp | undefined => model()?.preamp(Number(id))
+
+	// Every meter feedback says which meter it reads each time it runs, and
+	// when it's removed: that is what has the Anubis asked for its meters
+	const stopReading = (fb: { id: string }) => self.meterUse.release(fb.id)
 
 	const definitions: CompanionFeedbackDefinitions<FeedbacksSchema> = {
 		strip_mute: {
@@ -659,8 +677,10 @@ export function UpdateFeedbacks(self: ModuleInstance): void {
 				SIZE_OPTION,
 				...HOLD_OPTIONS,
 			],
+			unsubscribe: stopReading,
 			callback: (fb) => {
 				const key = String(fb.options.block)
+				self.meterUse.use(fb.id, key)
 				const gr = self.meterStore.current(key)
 				const peak = self.meterStore.peak(key, Date.now(), holdMs(fb.options))
 				if (gr === undefined || peak === undefined || !fb.image) return {}
@@ -730,7 +750,9 @@ export function UpdateFeedbacks(self: ModuleInstance): void {
 				},
 				...HOLD_OPTIONS,
 			],
+			unsubscribe: stopReading,
 			callback: (fb) => {
+				self.meterUse.use(fb.id, String(fb.options.meter))
 				const meter = self.levelMeters.find((m) => m.key === String(fb.options.meter))
 				if (!meter || !fb.image) return {}
 				const now = Date.now()
@@ -794,10 +816,92 @@ export function UpdateFeedbacks(self: ModuleInstance): void {
 				},
 				...HOLD_OPTIONS,
 			],
+			unsubscribe: stopReading,
 			callback: (fb) => {
+				self.meterUse.use(fb.id, String(fb.options.meter))
 				const meter = self.levelMeters.find((m) => m.key === String(fb.options.meter))
 				const now = Date.now()
 				return meter?.channels.some((c) => self.meterStore.clipped(c.key, now, holdMs(fb.options))) ?? false
+			},
+		},
+		level_value: {
+			type: 'value',
+			name: 'Meters: level as a value',
+			description:
+				'The level, peak or clip of one strip, side of a bus or analogue channel, to keep in a local variable of the ' +
+				'button: dBFS to a tenth ("-∞" for silence), or true or false for a clip. Empty while there are no meters ' +
+				'(needs "Mixer meters" on in the connection, and "Analogue I/O meters" for the connectors)',
+			options: [
+				{
+					type: 'dropdown',
+					id: 'channel',
+					label: 'Strip, bus side or analogue channel',
+					choices: channelChoices(self),
+					default: self.levelMeters[0]?.channels[0]?.key ?? '',
+					allowCustom: true,
+				},
+				{
+					type: 'dropdown',
+					id: 'what',
+					label: 'Value',
+					choices: [
+						{ id: 'level', label: 'Level now (dBFS)' },
+						{ id: 'peak', label: 'Peak hold (dBFS)' },
+						{ id: 'clip', label: 'Clipped within the peak hold' },
+					],
+					default: 'peak',
+				},
+				...HOLD_OPTIONS,
+			],
+			unsubscribe: stopReading,
+			callback: (fb) => {
+				const key = String(fb.options.channel)
+				self.meterUse.use(fb.id, key)
+				const now = Date.now()
+				const level = self.meterStore.current(key)
+				if (level === undefined) return null
+				if (fb.options.what === 'clip') return self.meterStore.clipped(key, now, holdMs(fb.options))
+				const db = fb.options.what === 'peak' ? self.meterStore.peak(key, now, holdMs(fb.options)) : level
+				return levelValue(db) ?? null
+			},
+		},
+		gr_value: {
+			type: 'value',
+			name: 'Meters: gain reduction as a value',
+			description:
+				"A strip's or bus's dynamics (or a strip's de-esser) gain reduction, or its peak, in dB to a tenth, to keep in a " +
+				'local variable of the button. Empty while its dynamics are off or there are no meters ' +
+				'(needs "Mixer meters" on in the connection)',
+			options: [
+				{
+					type: 'dropdown',
+					id: 'block',
+					label: 'Strip or bus',
+					choices: self.grBlocks.map((b) => ({ id: b.key, label: grLabel(b) })),
+					default: self.grBlocks[0]?.key ?? '',
+					allowCustom: true,
+				},
+				{
+					type: 'dropdown',
+					id: 'what',
+					label: 'Value',
+					choices: [
+						{ id: 'gr', label: 'Gain reduction now (dB)' },
+						{ id: 'peak', label: 'Peak hold (dB)' },
+					],
+					default: 'gr',
+				},
+				...HOLD_OPTIONS,
+			],
+			unsubscribe: stopReading,
+			callback: (fb) => {
+				const key = String(fb.options.block)
+				self.meterUse.use(fb.id, key)
+				const gr =
+					fb.options.what === 'peak'
+						? self.meterStore.peak(key, Date.now(), holdMs(fb.options))
+						: self.meterStore.current(key)
+				return gr ?? null
 			},
 		},
 	}

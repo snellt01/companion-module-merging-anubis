@@ -46,6 +46,7 @@ See [HELP.md](./companion/HELP.md) for users and [LICENSE](./LICENSE)
 | `src/tree.ts`                                                              | Applies a change to the stored state: the three path forms the Anubis uses. Lists kept by id (strips, sends, inputs, buses) merge by id, as the Anubis sends only the items that changed; when such a list adds or leaves out items, `anubis.ts` reads the whole state again a second later                                                                                     |
 | `src/model.ts`                                                             | Strips (in on-screen order, linked pairs), buses and preamps, by the Anubis's own ids                                                                                                                                                                                                                                                                                           |
 | `src/meters.ts`                                                            | Meters, only when the connection's meter options are on: levels and clips of strips and buses (`/ravenna/monitoring_meters`) and analogue I/O (`/ravenna/meter`), gain reduction of dynamics (`dB(in) − dB(out) + makeup`) and de-essers; keeps each meter's last minute so any peak hold up to 60 s can be read; draws the bars for the `level_meter` and `gr_meter` feedbacks |
+| `src/meter-use.ts`                                                         | Which meters the buttons read, so that the Anubis is asked for them only while some button does                                                                                                                                                                                                                                                                                 |
 | `src/talkback.ts`                                                          | What a TALK key sends on press and release: a tap latches, a hold talks only while held; and which buses still need talkback turned off after a dropped connection                                                                                                                                                                                                              |
 | `src/selection.ts`                                                         | The selected input the ▲ / ▼ keys step through (connected inputs, on-screen order), kept in the module only; resolves the "Selected input" strip choice                                                                                                                                                                                                                         |
 | `src/variables.ts`, `src/feedbacks.ts`, `src/actions.ts`, `src/presets.ts` | What Companion shows and offers: variables, feedbacks, actions (each built through `writes.ts`) and ready-made buttons                                                                                                                                                                                                                                                          |
@@ -274,19 +275,19 @@ package versions at least three days old.
 - [ ] Try 0.5.0 on a real unit: place a template preset and a dial, and
       use Learn. So far they have only run against the pretend Anubis, not
       in Companion either.
-- [ ] Decide whether to cut the variables further (proposed 2026-12-21; a
-      unit with 44 strips and 12 buses has 1,614 with all meters on).
-      First step, best done before 0.5.0 is used: a `strip_value` feedback
-      (level, its text, pan, mute, solo of a strip on any bus) in place of
-      `strip_<id>_bus<B>_*`, 774 of them, and no `_dim` / `_mono` on buses
-      without those buttons (about 18). Leaves about 820. Keep the names,
-      MIXER levels, mutes, solos and input lists as variables, and the
-      hidden half of a linked pair, or variables would come and go with
-      linking.
-- [ ] Then decide whether the meter readings (253 of the 1,614) become a
-      value feedback too, so that only those a button shows are worked
-      out 10 times a second. Leaves about 570. The bars don't change; the
-      meter presets' text does.
+- [x] Meters on demand and fewer variables (0.6.0, user 2026-12-28), as
+      Bitfocus's ATEM module does it: the Anubis is asked for its meters
+      only while a button uses one (`src/meter-use.ts`); readings are value
+      feedbacks (`level_value`, `gr_value`), not variables; `_dim` and
+      `_mono` only for buses that have those buttons. The levels and pans
+      on other buses stay variables: other mixer modules do the same, and
+      they change only when someone changes them.
+- [x] Try 0.6.0 on a real unit (firmware 2.1.1, 2026-12-28): both meter
+      streams start and stop while connected, with nothing lost or
+      reconnected; level, gain-reduction and `channel_value` readings
+      checked on buttons in Companion.
+- [ ] Place the new meter presets in Companion from the preset list (so far
+      only checked by the tests).
 - [ ] Check what units the DYNAMICS bus stores its attack and release in
       (it holds 2 and 200, outside the web UI's µs ranges): turn its
       attack knob in the web UI once, with nothing playing, and read back

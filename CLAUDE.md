@@ -66,17 +66,20 @@ false` for a bus this module turned on and couldn't turn off while the
   reduction of dynamics and de-essers in use. "Analogue I/O meters", also
   off, adds `/ravenna/meter` for the analogue inputs and outputs (router
   module types 151 / 150, not `io_hidden`). Real values to 0.1 dB. Peak
-  hold: the connection's (0–60 s) for variables, or each feedback's own;
+  hold: the connection's (0–60 s), or each feedback's own;
   the module keeps a minute of readings per meter for that. Peak reset is
   the module's own; never send the Anubis's `meter_reset_all_holds`.
   Each subscription costs the Anubis CPU (every meter to every client, 10
-  a second), hence opt-in. De-esser GR only with `deesser_authorized`,
-  like the web UI and the snap list. Meters go blank (variables
-  undefined, no bar) when pushes stop for 2 s or the connection fails:
+  a second), hence opt-in, and **asked for only while a feedback reads
+  them** (user, 2026-12-28, 0.6.0; `src/meter-use.ts`): `/meta/subscribe`
+  and `/meta/unsubscribe` while connected, 5 s after the last one goes. A
+  feedback on any page counts. De-esser GR only with `deesser_authorized`,
+  like the web UI and the snap list. Meters go blank (values
+  null, no bar) when pushes stop for 2 s or the connection fails:
   never a frozen level that looks live. Kept as built (user,
   2026-12-13): bar ranges 60 dB (levels) and 20 dB (GR), a clip shows for
-  the peak hold (no latch), variables update at the Anubis's 10 a second. Silence shows as `-∞`
-  in level variables (a string; GR stays a number).
+  the peak hold (no latch), values update at the Anubis's 10 a second. Silence shows as `-∞`
+  in level values (a string; GR stays a number).
 - **Meter display: bars the module draws** (advanced feedbacks
   `gr_meter`, `level_meter`; user, 2026-12-13, over Companion's gauge,
   which was removed). Gain reduction is solid red. The presets put a
@@ -90,7 +93,7 @@ false` for a bus this module turned on and couldn't turn off while the
   channel's width each. Post-fader (`pickoff: 'post'`, strips only; user,
   2026-12-13) is computed exactly as the web UI does (`UpdateMeters`):
   level + `sends[bus].gain / 10`, off at or below −72 dB, nothing else;
-  bars only, no variables (strips × buses would be hundreds).
+  bars only, no values.
   **Kept as advanced feedbacks although Bitfocus discourages them** (user,
   2026-12-21: "important to the design"): the README's "Meter bars"
   section says how they work and why; keep it current.
@@ -99,8 +102,10 @@ false` for a bus this module turned on and couldn't turn off while the
   `_gain_text` for showing. Only `_eq` and `_dynamics` (on) are variables;
   the rest is `channel_value` / `bus_value` (`src/processing.ts`), whose
   setting names are the old variables' endings. Don't add a variable per
-  setting per strip or bus: a value feedback instead. Meter variables are
-  unchanged (`-∞` for silence, above).
+  setting per strip or bus: a value feedback instead. **Meter readings are
+  value feedbacks too** (`level_value`, `gr_value`; user, 2026-12-28,
+  0.6.0). Levels and pans on other buses stay variables (same date): they
+  change rarely, and other mixer modules do the same.
 - **Presets are templates** (0.5.0): one preset for each kind of key, with a
   local variable `strip`, `bus` or `preamp`.
 - **Set and step actions stay separate, with their names** (user,

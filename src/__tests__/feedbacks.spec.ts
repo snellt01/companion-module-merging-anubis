@@ -6,7 +6,8 @@ import { applyChange, type JsonObject } from '../tree.js'
 import { variableValues } from '../variables.js'
 import { resolveStrip } from '../selection.js'
 import { fixtureState } from './fake-anubis.js'
-import { drawLevelTile, MeterStore } from '../meters.js'
+import { drawLevelTile, IO_METER_CHANNEL, METER_CHANNEL, MeterStore } from '../meters.js'
+import { MeterUse } from '../meter-use.js'
 
 const MIX = '$._oem_ui_process_engine.music.mixer'
 
@@ -20,6 +21,7 @@ function feedbacks(changes: [string, JsonObject][] = []): Record<string, any> {
 		grBlocks: [],
 		levelMeters: [],
 		meterStore: new MeterStore(0),
+		meterUse: new MeterUse(() => undefined),
 		strip: (m: AnubisModel, s: unknown) => resolveStrip(m, null, Number(s)),
 		setFeedbackDefinitions: (f: Record<string, any>) => (defs = f),
 	} as unknown as ModuleInstance
@@ -156,6 +158,7 @@ describe('meter feedbacks', () => {
 		let defs: Record<string, any> = {}
 		const model = new AnubisModel(fixtureState())
 		const meterStore = new MeterStore(2000)
+		const meterUse = new MeterUse(() => undefined, 0)
 		const self = {
 			anubis: { model },
 			grBlocks: [
@@ -181,11 +184,12 @@ describe('meter feedbacks', () => {
 				],
 			]),
 			meterStore,
+			meterUse,
 			strip: (m: AnubisModel, s: unknown) => resolveStrip(m, null, Number(s)),
 			setFeedbackDefinitions: (f: Record<string, any>) => (defs = f),
 		} as unknown as ModuleInstance
 		UpdateFeedbacks(self)
-		return { defs, meterStore }
+		return { defs, meterStore, meterUse }
 	}
 	const image = { width: 72, height: 72 }
 	const hold = { ownHold: false, hold: 2 }
@@ -271,5 +275,62 @@ describe('meter feedbacks', () => {
 		expect(defs.meter_clip.callback({ options: { meter: 'bus_0', ...hold } })).toBe(false)
 		expect(defs.meter_clip.callback({ options: { meter: 'bus_0', ownHold: true, hold: 10 } })).toBe(true)
 		expect(defs.meter_clip.callback({ options: { meter: 'bus_9', ...hold } })).toBe(false)
+	})
+
+	it('give levels, peaks and clips as values, one channel at a time', () => {
+		const { defs, meterStore } = build()
+		const value = (what: string, channel = 'level_bus_0_r', more = {}) =>
+			defs.level_value.callback({ id: 'a', options: { channel, what, ...hold, ...more } })
+		expect(value('level')).toBeNull()
+		expect(value('clip')).toBeNull()
+		const now = Date.now()
+		meterStore.record('level_bus_0_r', -3.5, now - 5000, true)
+		meterStore.record('level_bus_0_r', -12, now - 1000)
+		meterStore.record('level_bus_0_r', -100, now)
+		expect(value('level')).toBe('-∞')
+		expect(value('peak')).toBe(-12)
+		expect(value('peak', undefined, { ownHold: true, hold: 10 })).toBe(-3.5)
+		expect(value('clip')).toBe(false)
+		expect(value('clip', undefined, { ownHold: true, hold: 10 })).toBe(true)
+		expect(value('level', 'level_bus_0_l')).toBeNull()
+		const choices = defs.level_value.options[0].choices
+		expect(choices).toContainEqual({ id: 'level_bus_0_r', label: 'MIXER R (bus)' })
+		expect(choices.map((c: { id: string }) => c.id)).toContain('level_strip_1003')
+	})
+
+	it('give gain reduction and its peak as values', () => {
+		const { defs, meterStore } = build()
+		const value = (what: string, block = 'gr_strip_1000') =>
+			defs.gr_value.callback({ id: 'a', options: { block, what, ...hold } })
+		expect(value('gr')).toBeNull()
+		const now = Date.now()
+		meterStore.record('gr_strip_1000', 6, now - 500)
+		meterStore.record('gr_strip_1000', 0, now)
+		expect(value('gr')).toBe(0)
+		expect(value('peak')).toBe(6)
+		expect(value('gr', 'gr_strip_9')).toBeNull()
+	})
+
+	it('all say which meters they read, and when they stop', () => {
+		const { defs, meterUse } = build()
+		const run = (id: string, feedback: string, options: object) =>
+			defs[feedback].callback({ id, options: { ...options, ...hold }, image })
+		run('a', 'gr_meter', { block: 'gr_strip_1000', range: 20 })
+		run('b', 'level_meter', { meter: 'io_154', range: 60 })
+		run('c', 'meter_clip', { meter: 'bus_0' })
+		run('d', 'level_value', { channel: 'level_io_154_1', what: 'peak' })
+		run('e', 'gr_value', { block: 'gr_bus_8', what: 'gr' })
+		expect(meterUse.feedbacks(METER_CHANNEL)).toEqual(['a', 'c', 'e'])
+		expect(meterUse.feedbacks(IO_METER_CHANNEL)).toEqual(['b', 'd'])
+		for (const [id, feedback] of [
+			['a', 'gr_meter'],
+			['b', 'level_meter'],
+			['c', 'meter_clip'],
+			['d', 'level_value'],
+			['e', 'gr_value'],
+		])
+			defs[feedback].unsubscribe({ id })
+		expect(meterUse.feedbacks()).toEqual([])
+		meterUse.stop()
 	})
 })

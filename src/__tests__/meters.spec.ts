@@ -20,9 +20,10 @@ import {
 	drawLevelTile,
 	postFaderDb,
 } from '../meters.js'
+import { meterChannel, MeterUse } from '../meter-use.js'
 import { AnubisModel } from '../model.js'
 import type { Json, JsonObject } from '../tree.js'
-import { variableDefinitions } from '../variables.js'
+import { variableDefinitions, variableValues } from '../variables.js'
 import { FakeAnubis, fixtureState } from './fake-anubis.js'
 
 const FS = 65536
@@ -348,26 +349,17 @@ describe('what is metered, from the state', () => {
 		expect(io[2].channels[1].source).toEqual({ from: 'io', module: 154, direction: 'ins', index: 1 })
 	})
 
-	it('defines variables for each meter only when metered', () => {
+	it('defines no variables for meters, and dim and mono only for the buses that have them', () => {
 		const model = new AnubisModel(stateWithDynamics())
-		const defs = variableDefinitions(model, model.dynamicsBlocks(), model.levelMeters(false))
-		expect(Object.keys(defs).filter((k) => k.startsWith('gr_'))).toEqual([
-			'gr_strip_1000',
-			'gr_strip_1000_peak',
-			'gr_strip_1200',
-			'gr_strip_1200_peak',
-			'gr_bus_8',
-			'gr_bus_8_peak',
-		])
-		expect(Object.keys(defs).filter((k) => k.startsWith('level_bus_0'))).toEqual([
-			'level_bus_0_l',
-			'level_bus_0_l_peak',
-			'level_bus_0_l_clip',
-			'level_bus_0_r',
-			'level_bus_0_r_peak',
-			'level_bus_0_r_clip',
-		])
-		expect(Object.keys(variableDefinitions(model)).some((k) => /^(gr|level|deesser)_/.test(k))).toBe(false)
+		for (const names of [Object.keys(variableDefinitions(model)), Object.keys(variableValues(model))]) {
+			expect(names.some((k) => /^(gr|level|deesser)_/.test(k))).toBe(false)
+			for (const bus of model.busses()) {
+				expect(names).toContain(`bus_${bus.id}_mute`)
+				expect(names.includes(`bus_${bus.id}_dim`)).toBe(bus.monitors)
+				expect(names.includes(`bus_${bus.id}_mono`)).toBe(bus.monitors)
+			}
+		}
+		expect(model.busses().some((b) => b.monitors) && model.busses().some((b) => !b.monitors)).toBe(true)
 	})
 })
 
@@ -509,39 +501,119 @@ describe('the meter subscriptions', () => {
 		expect(fake.forbidden).toEqual([])
 	})
 
-	it('are not made unless the meters are on', async () => {
-		connection = new AnubisConnection({ url }, events)
+	const start = async () => {
+		connection = new AnubisConnection({ url, meterRetryMs: 50, retryMs: 50 }, events)
 		connection.start()
 		await waitFor(() => loads === 1)
+		return connection
+	}
+	const pause = async (ms = 100) => new Promise((resolve) => setTimeout(resolve, ms))
+	const onlyMeta = () => expect(fake.channelsReceived().every((c) => c.startsWith('/meta/'))).toBe(true)
+
+	it('are not made unless meters are asked for', async () => {
+		await start()
 		fake.pushOn(METER_CHANNEL, METERS_PATH, meterPush([[1000, -20, -26]]))
-		await new Promise((resolve) => setTimeout(resolve, 100))
-		expect(fake.subscriptions()).not.toContain(METER_CHANNEL)
-		expect(fake.subscriptions()).not.toContain(IO_METER_CHANNEL)
+		await pause()
+		expect(fake.subscriptions()).toEqual(['/ravenna/settings', '/ravenna/errors'])
 		expect(pushes).toEqual([])
 	})
 
-	it('pass the mixer meters on when they are on, and send nothing', async () => {
-		connection = new AnubisConnection({ url, meters: true }, events)
-		connection.start()
-		await waitFor(() => loads === 1)
-		expect(fake.subscriptions()).toContain(METER_CHANNEL)
-		expect(fake.subscriptions()).not.toContain(IO_METER_CHANNEL)
+	it('start and stop while connected, with nothing else sent and the connection kept', async () => {
+		const c = await start()
+		c.setMeters([METER_CHANNEL])
+		await waitFor(() => fake.subscribedNow().includes(METER_CHANNEL))
+		expect(fake.subscribedNow()).not.toContain(IO_METER_CHANNEL)
 		const value = meterPush([[1000, -20, -26]])
 		fake.pushOn(METER_CHANNEL, METERS_PATH, value)
 		await waitFor(() => pushes.length === 1)
 		expect(pushes[0]).toEqual([METER_CHANNEL, value])
-		expect(fake.channelsReceived().every((c) => c.startsWith('/meta/'))).toBe(true)
+		c.setMeters([])
+		await waitFor(() => !fake.subscribedNow().includes(METER_CHANNEL))
+		// One that was already on its way is ignored
+		fake.pushOn(METER_CHANNEL, METERS_PATH, value)
+		await pause()
+		expect(pushes).toHaveLength(1)
+		expect(fake.channelsReceived().filter((m) => m === '/meta/handshake')).toHaveLength(1)
+		onlyMeta()
 	})
 
 	it("pass the router's meters on too when asked", async () => {
-		connection = new AnubisConnection({ url, meters: true, ioMeters: true }, events)
-		connection.start()
-		await waitFor(() => loads === 1)
-		expect(fake.subscriptions()).toContain(IO_METER_CHANNEL)
+		const c = await start()
+		c.setMeters([METER_CHANNEL, IO_METER_CHANNEL])
+		await waitFor(() => fake.subscribedNow().includes(IO_METER_CHANNEL))
 		const value = { state: { _modules: [{ id: 154, meters: { ins: { levels: [1, 2] } } }] } }
 		fake.pushOn(IO_METER_CHANNEL, IO_METERS_PATH, value)
 		await waitFor(() => pushes.length === 1)
 		expect(pushes[0]).toEqual([IO_METER_CHANNEL, value])
-		expect(fake.channelsReceived().every((c) => c.startsWith('/meta/'))).toBe(true)
+		onlyMeta()
+	})
+
+	it('ask for nothing but the two meter channels', async () => {
+		const c = await start()
+		c.setMeters(['/ravenna/status', '/service/ravenna/commands'])
+		await pause()
+		expect(fake.subscriptions()).toEqual(['/ravenna/settings', '/ravenna/errors'])
+	})
+
+	it('end up as last asked when that changes quickly', async () => {
+		const c = await start()
+		for (const channels of [[METER_CHANNEL], [], [IO_METER_CHANNEL], [METER_CHANNEL], []]) c.setMeters(channels)
+		await pause()
+		expect(fake.subscribedNow()).toEqual(['/ravenna/settings', '/ravenna/errors'])
+		for (const channels of [[], [METER_CHANNEL, IO_METER_CHANNEL], [IO_METER_CHANNEL]]) c.setMeters(channels)
+		await pause()
+		expect(fake.subscribedNow()).toEqual(['/ravenna/settings', '/ravenna/errors', IO_METER_CHANNEL])
+	})
+
+	it('are made again after reconnecting', async () => {
+		const c = await start()
+		c.setMeters([METER_CHANNEL])
+		await waitFor(() => fake.subscribedNow().includes(METER_CHANNEL))
+		fake.dropClient()
+		await waitFor(() => loads === 2)
+		await waitFor(() => fake.subscribedNow().includes(METER_CHANNEL))
+		expect(fake.subscriptions().filter((s) => s === METER_CHANNEL)).toHaveLength(2)
+	})
+
+	it('are tried again when refused, without losing the connection', async () => {
+		fake.refuseMeters = 2
+		const c = await start()
+		c.setMeters([METER_CHANNEL])
+		await waitFor(() => fake.subscriptions().filter((s) => s === METER_CHANNEL).length === 3)
+		fake.pushOn(METER_CHANNEL, METERS_PATH, meterPush([[1000, -20, -26]]))
+		await waitFor(() => pushes.length === 1)
+		expect(loads).toBe(1)
+	})
+})
+
+describe('which meters are in use', () => {
+	it('is the channels of the feedbacks that read them, kept a moment after the last goes', async () => {
+		const seen: string[][] = []
+		const use: MeterUse = new MeterUse(() => seen.push(use.channels), 30)
+		const pause = async (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+		use.use('a', 'gr_strip_1000')
+		use.use('a', 'gr_strip_1000')
+		use.use('b', 'bus_0')
+		expect(seen).toEqual([[METER_CHANNEL]])
+		// Its options now name an analogue input
+		use.use('b', 'level_io_154_1')
+		expect(seen.at(-1)).toEqual([METER_CHANNEL, IO_METER_CHANNEL])
+		// Removed and added again, as editing a button does: nothing changes
+		use.release('a')
+		use.use('c', 'strip_1000')
+		await pause(60)
+		expect(seen).toHaveLength(2)
+		use.release('c')
+		use.release('c')
+		expect(use.channels).toContain(METER_CHANNEL)
+		await pause(60)
+		expect(seen.at(-1)).toEqual([IO_METER_CHANNEL])
+		use.stop()
+	})
+
+	it('reads the channel from the key', () => {
+		for (const key of ['io_154', 'level_io_154_1']) expect(meterChannel(key)).toBe(IO_METER_CHANNEL)
+		for (const key of ['strip_1', 'level_strip_1', 'level_bus_0_l', 'gr_bus_8', 'deesser_strip_1', ''])
+			expect(meterChannel(key)).toBe(METER_CHANNEL)
 	})
 })

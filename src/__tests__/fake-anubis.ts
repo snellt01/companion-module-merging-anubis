@@ -50,6 +50,8 @@ export class FakeAnubis {
 	private nextClient = 1
 	private dropClients = false
 	private expected: string[] = []
+	/** Refuse this many of the next subscriptions to a meter channel */
+	refuseMeters = 0
 
 	constructor() {
 		this.server = createServer((req, res) => {
@@ -83,6 +85,17 @@ export class FakeAnubis {
 	/** The channels clients subscribed to, in order */
 	subscriptions(): string[] {
 		return this.received.filter((m) => m.channel === '/meta/subscribe').map((m) => String(m.subscription))
+	}
+
+	/** The channels subscribed to now: the last client's, less those it unsubscribed from */
+	subscribedNow(): string[] {
+		const now = new Set<string>()
+		for (const m of this.received) {
+			if (m.channel === '/meta/handshake') now.clear()
+			else if (m.channel === '/meta/subscribe') now.add(String(m.subscription))
+			else if (m.channel === '/meta/unsubscribe') now.delete(String(m.subscription))
+		}
+		return [...now]
 	}
 
 	/** Allow this publish on /service/ravenna/settings (any number of times) */
@@ -176,6 +189,10 @@ export class FakeAnubis {
 					},
 				]
 			case '/meta/subscribe':
+				if (this.refuseMeters > 0 && String(m.subscription).includes('meter')) {
+					this.refuseMeters--
+					return [{ ...reply, subscription: m.subscription, successful: false, error: '403::refused' }]
+				}
 				return [{ ...reply, subscription: m.subscription }]
 			case '/meta/connect': {
 				if (this.queue.length === 0 && !this.dropClients) {
