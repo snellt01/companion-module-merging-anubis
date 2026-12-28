@@ -7,11 +7,42 @@ import { UpdatePresets } from '../presets.js'
 import { resolveStrip, type SelectStep, stepInput } from '../selection.js'
 import { TalkButtons } from '../talkback.js'
 import { fixtureState } from './fake-anubis.js'
+import { variableDefinitions } from '../variables.js'
 import { MeterStore } from '../meters.js'
 import type { JsonObject } from '../tree.js'
 import { type OnOff, talkToAll, talkToCue } from '../writes.js'
 
-type Captured = { sections: { id: string; definitions: string[] }[]; presets: Record<string, any> }
+type Captured = { sections: { id: string; definitions: any[] }[]; presets: Record<string, any> }
+
+/** Every button Companion lists: a template group's once for each value, as "<preset>:<value>" */
+function buttons({ sections, presets }: Captured): Record<string, any> {
+	const result: Record<string, any> = {}
+	const fill = (node: any, locals: Record<string, unknown>): any => {
+		if (typeof node === 'string') return node.replace(/\$\(local:(\w+)\)/g, (_, name) => String(locals[name]))
+		if (Array.isArray(node)) return node.map((n) => fill(n, locals))
+		if (typeof node !== 'object' || node === null) return node
+		// An option that is an expression: here always just a local variable
+		if (node.isExpression === true) return locals[/^\$\(local:(\w+)\)$/.exec(node.value)![1]]
+		return Object.fromEntries(Object.entries(node).map(([k, v]) => [k, fill(v, locals)]))
+	}
+	const locals = (preset: any) =>
+		Object.fromEntries((preset.localVariables ?? []).map((l: any) => [l.variableName, l.startupValue]))
+	for (const { definitions } of sections) {
+		for (const d of definitions) {
+			if (d.type !== 'template') {
+				for (const id of typeof d === 'string' ? [d] : d.presets) result[id] = presets[id]
+				continue
+			}
+			const preset = presets[d.presetId]
+			expect(Object.keys(locals(preset))).toContain(d.templateVariableName)
+			for (const { name, value } of d.templateValues) {
+				const filled = fill(preset, { ...locals(preset), [d.templateVariableName]: value })
+				result[`${d.presetId}:${value}`] = { ...filled, name }
+			}
+		}
+	}
+	return result
+}
 
 // A stand-in for the module instance, holding the fixture's state
 function build(
@@ -66,50 +97,77 @@ function build(
 describe('presets', () => {
 	it('makes buttons from the Anubis’s own strips, buses and preamps', () => {
 		const { captured } = build()
-		const ids = Object.keys(captured.presets)
-		expect(ids).toContain('strip_mute_1200') // Stream-L + Stream-R
-		expect(ids).not.toContain('strip_mute_1201') // its hidden half
-		expect(ids).not.toContain('strip_mute_4') // cue return: no mute
-		expect(ids).toContain('bus_dim_0')
-		expect(ids).not.toContain('bus_dim_6') // CUE5 has no dim
-		expect(ids).toContain('preamp_48v_1000')
-		expect(ids).not.toContain('preamp_48v_1002') // jack: no 48 V
-		expect(ids).toEqual(expect.arrayContaining(['talk_cue_3', 'talk_cue_6', 'talk_all', 'talk_input_1000']))
-		expect(ids).not.toContain('talk_cue_2') // CUE1 follows the mix: no TALK button
-		expect(ids).toContain('cue_to_monitors_3')
-		expect(ids).not.toContain('cue_to_monitors_2') // CUE1: no C > M
-		expect(ids).toEqual(expect.arrayContaining(['monitors_to_cue_3', 'monitors_to_cue_all', 'identify']))
-		expect(ids).not.toContain('monitors_to_cue_2') // CUE1: no M > C
-		expect(ids).not.toContain('monitors_to_cue_4') // CUE3: its return strip isn't in the fixture
-		expect(captured.presets.strip_mute_1000.feedbacks.map((f: { feedbackId: string }) => f.feedbackId)).toEqual([
+		const all = buttons(captured)
+		const ids = Object.keys(all)
+		expect(ids).toContain('strip_mute:1200') // Stream-L + Stream-R
+		expect(ids).not.toContain('strip_mute:1201') // its hidden half
+		expect(ids).not.toContain('strip_mute:4') // cue return: no mute
+		expect(ids).toContain('bus_dim:0')
+		expect(ids).not.toContain('bus_dim:6') // CUE5 has no dim
+		expect(ids).toContain('preamp_48v:1000')
+		expect(ids).not.toContain('preamp_48v:1002') // jack: no 48 V
+		expect(ids).toEqual(expect.arrayContaining(['talk_cue:3', 'talk_cue:6', 'talk_all', 'talk_input:1000']))
+		expect(ids).not.toContain('talk_cue:2') // CUE1 follows the mix: no TALK button
+		expect(ids).toContain('cue_to_monitors:3')
+		expect(ids).not.toContain('cue_to_monitors:2') // CUE1: no C > M
+		expect(ids).toEqual(expect.arrayContaining(['monitors_to_cue:3', 'monitors_to_cue_all', 'identify']))
+		expect(ids).not.toContain('monitors_to_cue:2') // CUE1: no M > C
+		expect(ids).not.toContain('monitors_to_cue:4') // CUE3: its return strip isn't in the fixture
+		expect(all['strip_mute:1000'].feedbacks.map((f: { feedbackId: string }) => f.feedbackId)).toEqual([
 			'strip_mute',
 			'strip_disconnected',
 		])
-		expect(captured.presets.cue_to_monitors_3.steps[0].down).toEqual([
+		expect(all['cue_to_monitors:3'].steps[0].down).toEqual([
 			{ actionId: 'cue_to_monitors', options: { bus: 3, set: 'toggle' } },
 		])
-		expect(ids).not.toContain('talk_input_4') // a cue return can't be the talk input
-		expect(captured.presets.talk_cue_3.steps[0]).toMatchObject({
+		expect(ids).not.toContain('talk_input:4') // a cue return can't be the talk input
+		expect(all['talk_cue:3'].steps[0]).toMatchObject({
 			down: [{ actionId: 'talk_cue_button', options: { bus: 3, event: 'press' } }],
 			up: [{ actionId: 'talk_cue_button', options: { bus: 3, event: 'release' } }],
 		})
-		expect(ids).toEqual(expect.arrayContaining(['bus_soundid_0_757008898', 'bus_soundid_6_220994182']))
+		expect(ids).toEqual(expect.arrayContaining(['bus_soundid_757008898:0', 'bus_soundid_220994182:6']))
 		expect(ids.filter((id) => id.startsWith('bus_soundid_'))).toHaveLength(14) // 7 buses, 2 profiles
-		expect(captured.presets.bus_soundid_1_757008898.steps[0].down).toEqual([
+		expect(all['bus_soundid_757008898:1'].steps[0].down).toEqual([
 			{ actionId: 'bus_soundid', options: { bus: 1, profile: 757008898, set: 'toggle' } },
 		])
-		expect(captured.presets.strip_mute_1200.style.text).toBe('Stream-L + Stream-R\nMUTE')
-		expect(captured.presets.strip_fader_up_1000.style.text).toContain('$(anubis:strip_1000_gain)')
-		// Every preset is in a section, once
-		const listed = captured.sections.flatMap((s) => s.definitions)
-		expect(listed.sort()).toEqual(ids.sort())
+		expect(all['strip_mute:1200'].name).toBe('Stream-L + Stream-R: mute')
+		expect(all['strip_mute:1200'].style.text).toBe('$(anubis:strip_1200_label)\nMUTE')
+		expect(all['strip_fader_up:1000'].style.text).toContain('$(anubis:strip_1000_gain_text)')
+		// Every preset is in a section, and there are far fewer presets than buttons
+		const listed = captured.sections.flatMap((s) =>
+			s.definitions.flatMap((d) => (typeof d === 'string' ? [d] : (d.presets ?? [d.presetId]))),
+		)
+		expect(listed.sort()).toEqual(Object.keys(captured.presets).sort())
+		expect(Object.keys(captured.presets).length).toBeLessThan(ids.length / 2)
+	})
+
+	it('has dials for the strips, buses, preamps and the selected input', () => {
+		const all = buttons(build().captured)
+		const turn = (id: string) => ['rotate_left', 'rotate_right'].map((d) => all[id].steps[0][d])
+		expect(turn('strip_dial:1200')).toEqual([
+			[{ actionId: 'strip_fader_step', options: { strip: 1200, bus: 0, db: -1 } }],
+			[{ actionId: 'strip_fader_step', options: { strip: 1200, bus: 0, db: 1 } }],
+		])
+		expect(turn('bus_dial:3')[1]).toEqual([{ actionId: 'bus_master_step', options: { bus: 3, db: 1 } }])
+		expect(turn('preamp_dial:1000')[0]).toEqual([{ actionId: 'preamp_gain_step', options: { preamp: 1000, db: -1 } }])
+		expect(turn('input_select_dial')[1]).toEqual([{ actionId: 'input_select', options: { step: 'next' } }])
+		expect(turn('input_selected_dial')[1][0].options).toEqual({ strip: -3, bus: 0, db: 1 })
+	})
+
+	it('shows only variables the module has', () => {
+		const known = variableDefinitions(new AnubisModel(fixtureState()))
+		for (const [id, button] of Object.entries(buttons(build().captured))) {
+			for (const [, name] of button.style.text.matchAll(/\$\(anubis:(\w+)\)/g))
+				expect(known, `${id}: ${name}`).toHaveProperty(name)
+		}
 	})
 
 	it('uses only actions and feedbacks the module defines, with options they accept', async () => {
 		const { captured, actions, feedbacks, writes } = build()
 		let run = 0
-		for (const [id, preset] of Object.entries(captured.presets)) {
-			for (const a of [...preset.steps[0].down, ...preset.steps[0].up]) {
+		for (const [id, preset] of Object.entries(buttons(captured))) {
+			const { down, up, rotate_left = [], rotate_right = [] } = preset.steps[0]
+			for (const a of [...down, ...up, ...rotate_left, ...rotate_right]) {
 				expect(actions[a.actionId], `${id}: ${a.actionId}`).toBeDefined()
 				await actions[a.actionId].callback({ options: a.options })
 				if (a.actionId !== 'input_select') run++ // selecting sends nothing
@@ -133,9 +191,11 @@ describe('presets', () => {
 			'input_selected_solo',
 			'input_selected_fader_up',
 			'input_selected_fader_down',
+			'input_select_dial',
+			'input_selected_dial',
 		])
 		expect(captured.presets.input_selected.style.text).toBe(
-			'$(anubis:selected_input_name)\n$(anubis:selected_input_gain)',
+			'$(anubis:selected_input_name)\n$(anubis:selected_input_gain_text)',
 		)
 		const press = async (key: string) => {
 			for (const a of captured.presets[key].steps[0].down) await actions[a.actionId].callback({ options: a.options })

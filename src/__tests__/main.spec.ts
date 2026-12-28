@@ -142,6 +142,26 @@ describe('the module', () => {
 		expect(talking()).toBe(true)
 	}, 15000)
 
+	it('learns values from the Anubis, and only the value', async () => {
+		await instance.init({ host: address })
+		await waitFor(() => seen.status.at(-1) === InstanceStatus.Ok)
+		const learn = (action: string, options: object) => seen.actions[action].learn({ options })
+		expect(learn('strip_fader', { strip: 1200, bus: 0, db: 0 })).toEqual({ db: -16.5 })
+		expect(learn('strip_pan', { strip: 1200, bus: 0, pan: 0 })).toEqual({ pan: -100 })
+		expect(learn('preamp_gain', { preamp: 1000, db: 0 })).toEqual({ db: 56 })
+		expect(learn('preamp_mode', { preamp: 1000, mode: 2 })).toEqual({ mode: 0 })
+		expect(learn('dyn_comp', { strip: 1200, param: 'threshold', threshold: 0 })).toEqual({ threshold: -14 })
+		expect(learn('eq_band', { strip: 1200, band: 2, param: 'freq', freq: 0 })).toEqual({ freq: 120 })
+		expect(learn('eq_band_type', { strip: 1200, band: 2, type: 0 })).toEqual({ type: 1 })
+		expect(learn('bus_eq_band', { bus: 5, band: 8, param: 'gain', gain: 0 })).toEqual({ gain: -2.5 })
+		expect(learn('strip_fader', { strip: 9999, bus: 0, db: 0 })).toBeUndefined()
+		expect(seen.feedbacks.strip_level.learn({ options: { strip: 1200, bus: 0 } })).toEqual({ db: -16.5 })
+		const value = (strip: number, what: string) => seen.feedbacks.channel_value.callback({ options: { strip, what } })
+		expect(value(1200, 'comp_threshold')).toBe(-14)
+		expect(seen.feedbacks.bus_value.callback({ options: { bus: 5, what: 'eq_bands' } })).toBe(8)
+		expect(fake.published).toEqual([])
+	})
+
 	it('sends a talk-off again when it was lost but the connection was not', async () => {
 		await instance.init({ host: address })
 		await waitFor(() => seen.status.at(-1) === InstanceStatus.Ok)

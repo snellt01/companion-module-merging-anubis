@@ -5,6 +5,7 @@ import { AnubisModel } from '../model.js'
 import { applyChange } from '../tree.js'
 import { UpgradeScripts } from '../upgrades.js'
 import { variableDefinitions, variableValues } from '../variables.js'
+import { BUS_SETTINGS, busSetting, CHANNEL_SETTINGS, channelSetting } from '../processing.js'
 import {
 	busEqBandOn,
 	busEqBandParam,
@@ -426,54 +427,59 @@ describe('bus dynamics (Bus Dynamics (…))', () => {
 		expect(busDynParam(m, 8, 'comp', 'ratio', { by: -1 })).toBeNull() // 1:1 is the compressor's lowest
 	})
 
-	it('gives each such bus its dynamics variables', () => {
+	it('shows each such bus’s dynamics on in a variable, the rest by value', () => {
 		const m = modelWith(busDynOnIn(4))
 		const defs = variableDefinitions(m)
-		expect(defs.bus_4_comp_ratio).toBeDefined()
 		expect(defs.bus_8_dynamics).toBeDefined()
 		expect(defs.bus_7_dynamics).toBeUndefined()
-		expect(variableValues(m)).toMatchObject({
-			bus_4_dynamics: true,
-			bus_4_makeup: '0.0',
-			bus_4_comp: true,
-			bus_4_comp_threshold: '-20.0',
-			bus_4_comp_ratio: 4,
-			bus_4_comp_release: '200',
-		})
+		expect(variableValues(m)).toMatchObject({ bus_4_dynamics: true })
+		const values = { makeup: 0, comp: true, comp_threshold: -20, comp_ratio: 4, comp_release: 200, dynamics: true }
+		for (const [what, value] of Object.entries(values)) expect(busSetting(m, 4, what), what).toBe(value)
+		expect(busSetting(m, 7, 'comp_threshold')).toBeNull() // REVERB has none
 	})
 })
 
-describe('processing variables', () => {
-	it('gives each channel its EQ, dynamics and band settings', () => {
+describe('processing values', () => {
+	it('gives each of a channel’s EQ, dynamics and band settings', () => {
 		const m = model()
-		const defs = variableDefinitions(m)
-		expect(defs.strip_1200_comp_threshold).toBeDefined()
-		expect(defs.strip_1200_exp_ratio).toBeDefined()
-		expect(defs.strip_1200_gate_ratio).toBeUndefined() // fixed
-		expect(defs.strip_1201_comp_threshold).toBeUndefined() // the pair's hidden half
-		expect(variableValues(m)).toMatchObject({
-			strip_1200_eq: false,
-			strip_1200_eq_link: true,
-			strip_1200_eq2: true,
-			strip_1200_eq2_type: 'Low Shelf',
-			strip_1200_eq2_freq: 120,
-			strip_1200_eq2_gain: '-3.5',
-			strip_1200_eq2_q: 7,
-			strip_1200_dynamics: false,
-			strip_1200_dyn_link: true,
-			strip_1200_makeup: '3.0',
-			strip_1200_auto_makeup: false,
-			strip_1200_key: '',
-			strip_1200_comp: true,
-			strip_1200_comp_threshold: '-14.0',
-			strip_1200_lim: true,
-			strip_1200_lim_threshold: '-8.0',
-			strip_1000_gate_attack: '0.10',
-			strip_1000_comp_attack: '2.00',
-			strip_1000_comp_release: '200',
-			strip_1000_exp_ratio: 1,
-			strip_1000_comp_ratio: 4,
-		})
+		const values = {
+			eq: false,
+			eq_link: true,
+			eq2: true,
+			eq2_type: 'Low Shelf',
+			eq2_freq: 120,
+			eq2_gain: -3.5,
+			eq2_q: 7,
+			dynamics: false,
+			dyn_link: true,
+			makeup: 3,
+			auto_makeup: false,
+			key: '',
+			comp: true,
+			comp_threshold: -14,
+			lim: true,
+			lim_threshold: -8,
+		}
+		for (const [what, value] of Object.entries(values)) expect(channelSetting(m, 1200, what), what).toBe(value)
+		expect(channelSetting(m, 1200, 'gate_ratio')).toBeNull() // fixed
+		expect(channelSetting(m, 1200, 'toString')).toBeNull()
+		expect(channelSetting(m, 9999, 'eq')).toBeNull()
+	})
+
+	it('has a value for every setting it offers', () => {
+		const m = model()
+		for (const { id } of CHANNEL_SETTINGS) expect(channelSetting(m, 1200, id), id).not.toBeNull()
+		const missing = BUS_SETTINGS.filter(({ id }) => busSetting(m, 5, id) === null).map(({ id }) => id)
+		// CUE4 has 8 of the 12 bands a bus can have
+		expect(missing.every((id) => /^eq(9|1[0-2])(_|$)/.test(id))).toBe(true)
+		expect(missing).toHaveLength(20)
+	})
+
+	it('keeps only on and off as variables', () => {
+		const names = Object.keys(variableDefinitions(model()))
+		expect(names).toEqual(expect.arrayContaining(['strip_1200_eq', 'strip_1200_dynamics', 'bus_5_eq']))
+		expect(names.filter((n) => /_(eq\d|eq_|makeup|comp|gate|lim|exp|dyn_)/.test(n))).toEqual([])
+		expect(names.length).toBeLessThan(500)
 	})
 })
 
@@ -612,23 +618,15 @@ describe('bus EQ (Bus EQ: …)', () => {
 		expect(allowed({ linked: true })).toBe(false) // buses have no EQ link
 	})
 
-	it('has variables for every band a bus can have, blank past the ones it has', () => {
+	it('gives the values of the bands a bus has, and none past them', () => {
 		const m = model()
-		const defs = variableDefinitions(m)
-		const values = variableValues(m)
-		expect(defs.bus_5_eq12_freq).toBeDefined()
-		expect(defs.bus_7_eq4_freq).toBeDefined()
-		expect(defs.bus_7_eq5_freq).toBeUndefined()
-		expect(values).toMatchObject({
-			bus_1_eq: true,
-			bus_1_eq_bands: 4,
-			bus_1_eq1_type: 'Low Cut',
-			bus_1_eq1_freq: 25,
-			bus_5_eq_bands: 8,
-			bus_5_eq8_gain: '-2.5',
-			bus_5_eq9_freq: '',
-			bus_5_eq9: false,
-		})
+		expect(busSetting(m, 1, 'eq')).toBe(true)
+		expect(busSetting(m, 1, 'eq_bands')).toBe(4)
+		expect(busSetting(m, 1, 'eq1_type')).toBe('Low Cut')
+		expect(busSetting(m, 1, 'eq1_freq')).toBe(25)
+		expect(busSetting(m, 5, 'eq_bands')).toBe(8)
+		expect(busSetting(m, 5, 'eq8_gain')).toBe(-2.5)
+		expect(busSetting(m, 5, 'eq9_freq')).toBeNull()
 	})
 })
 

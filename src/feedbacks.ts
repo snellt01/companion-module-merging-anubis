@@ -14,6 +14,7 @@ import {
 	type SnapCategory,
 	stripLabel,
 } from './model.js'
+import { BUS_SETTINGS, busSetting, CHANNEL_SETTINGS, channelSetting, type SettingValue } from './processing.js'
 import { SELECTED_INPUT } from './selection.js'
 import {
 	drawGrBar,
@@ -114,6 +115,8 @@ export type FeedbacksSchema = {
 	channel_processing: { type: 'boolean'; options: { strip: number; what: ProcessingPart } }
 	bus_eq: { type: 'boolean'; options: { bus: number; what: string } }
 	bus_dynamics: { type: 'boolean'; options: { bus: number; what: string } }
+	channel_value: { type: 'value'; options: { strip: number; what: string }; result: SettingValue }
+	bus_value: { type: 'value'; options: { bus: number; what: string }; result: SettingValue }
 	gr_meter: { type: 'advanced'; options: { block: string; range: number } & BarOptions & HoldOptions }
 	level_meter: {
 		type: 'advanced'
@@ -373,6 +376,10 @@ export function UpdateFeedbacks(self: ModuleInstance): void {
 				const at = Math.round(Number(fb.options.db) * 10)
 				return fb.options.compare === 'below' ? level < at : level >= at
 			},
+			learn: (fb) => {
+				const level = send(fb.options)?.faderGain
+				return level === undefined ? undefined : { db: level / 10 }
+			},
 		},
 		bus_mute: {
 			type: 'boolean',
@@ -591,6 +598,36 @@ export function UpdateFeedbacks(self: ModuleInstance): void {
 				const m = model()
 				const p = m?.processing(self.strip(m, fb.options.strip))
 				return p ? processingPartOn(p, fb.options.what) : false
+			},
+		},
+		channel_value: {
+			type: 'value',
+			name: 'Channel: value of an EQ or dynamics setting',
+			description:
+				"One setting of a channel's EQ or dynamics, to keep in a local variable of the button: a number for levels (dB), " +
+				'frequencies (Hz), times (ms), ratios and Q; true or false for on, in and linked; text for a band type or the key input',
+			options: [
+				{ ...stripOptions[0] },
+				{ type: 'dropdown', id: 'what', label: 'Setting', choices: CHANNEL_SETTINGS, default: 'comp_threshold' },
+			],
+			callback: (fb) => {
+				const m = model()
+				return m ? channelSetting(m, self.strip(m, fb.options.strip), fb.options.what) : null
+			},
+		},
+		bus_value: {
+			type: 'value',
+			name: 'Bus: value of an EQ or dynamics setting',
+			description:
+				"One setting of a bus's EQ or dynamics, to keep in a local variable of the button, as for a channel. " +
+				'Empty for a band the EQ doesn’t have',
+			options: [
+				{ ...busOption[0], choices: busses.filter((b) => model()?.busEq(b.id) ?? model()?.busDynamics(b.id)) },
+				{ type: 'dropdown', id: 'what', label: 'Setting', choices: BUS_SETTINGS, default: 'comp_threshold' },
+			],
+			callback: (fb) => {
+				const m = model()
+				return m ? busSetting(m, Number(fb.options.bus), fb.options.what) : null
 			},
 		},
 		identify: {

@@ -67,6 +67,7 @@ import {
 } from './writes.js'
 import { DEFAULT_HOLD_MS, type TalkEvent } from './talkback.js'
 import { SELECTED_INPUT, type SelectStep } from './selection.js'
+import { busSetting, channelSetting, type SettingValue } from './processing.js'
 
 type StripButtonOptions = { strip: number; bus: number; set: OnOff }
 type StripLevelOptions = { strip: number; bus: number; db: number }
@@ -233,6 +234,8 @@ const LEVEL_STEP = { label: 'Step (dB)', default: 1, min: -150, max: 150 }
 
 export function UpdateActions(self: ModuleInstance): void {
 	const model = self.anubis?.model ?? null
+	/** The state now: `model` is from when these definitions were made */
+	const current = () => self.anubis?.model ?? null
 	const stripsWhere = (has: (id: number) => boolean | undefined) => stripChoices(model).filter((c) => has(c.id))
 	// "Selected input" first, for keys that act on whichever input ▲ / ▼ chose
 	const withSelected = (choices: DropdownChoice<number>[]) =>
@@ -413,6 +416,27 @@ export function UpdateActions(self: ModuleInstance): void {
 						isVisibleExpression: shownFor('q'),
 					},
 		] as const
+	// "Learn" fills an action's value in from the Anubis: only that option, so
+	// expressions in the others are kept. Undefined: nothing to learn.
+	const learned = (id: string, value: SettingValue | undefined) =>
+		typeof value === 'number' ? { [id]: value } : undefined
+	const learnChannel = (strip: unknown, what: string, id: string) => {
+		const m = current()
+		return m ? learned(id, channelSetting(m, self.strip(m, strip), what)) : undefined
+	}
+	const learnBus = (bus: unknown, what: string, id: string) => {
+		const m = current()
+		return m ? learned(id, busSetting(m, Number(bus), what)) : undefined
+	}
+	const learnType = (type: SettingValue | undefined) => {
+		const index = EQ_TYPES.findIndex((t) => t === type)
+		return index === -1 ? undefined : { type: index }
+	}
+	const sendOf = (o: { strip: unknown; bus: unknown }) => {
+		const m = current()
+		return m?.strip(self.strip(m, o.strip))?.sends.get(Number(o.bus))
+	}
+	const tenths = (value: number | undefined) => (value === undefined ? undefined : value / 10)
 	const dynValue = (o: DynValues) => Number(o[o.param])
 	const eqValue = (o: EqValues) => Number(o[o.param])
 	// A bus's EQ: every bus has one; MIXER, MIXER-ALT and the cue buses can have up to 12 bands
@@ -450,6 +474,10 @@ export function UpdateActions(self: ModuleInstance): void {
 				callback: async ({ options: o }: { options: BusEqBandOptions & { type: number } }) => {
 					await self.write((m) => busEqBandType(m, Number(o.bus), Number(o.band), Number(o.type)))
 				},
+				learn: ({ options: o }: { options: BusEqBandOptions & { type: number } }) => {
+					const m = current()
+					return m ? learnType(busSetting(m, Number(o.bus), `eq${o.band}_type`)) : undefined
+				},
 			},
 			bus_eq_band: {
 				name: 'Bus EQ: band frequency, gain or Q',
@@ -459,6 +487,7 @@ export function UpdateActions(self: ModuleInstance): void {
 				callback: async ({ options: o }: { options: BusEqValueOptions }) => {
 					await self.write((m) => busEqBandParam(m, Number(o.bus), Number(o.band), o.param, { to: eqValue(o) }))
 				},
+				learn: ({ options: o }: { options: BusEqValueOptions }) => learnBus(o.bus, `eq${o.band}_${o.param}`, o.param),
 			},
 			bus_eq_band_step: {
 				name: 'Bus EQ: band frequency, gain or Q up or down',
@@ -523,6 +552,7 @@ export function UpdateActions(self: ModuleInstance): void {
 							callback: async ({ options: o }: { options: BusDynValueOptions }) => {
 								await self.write((m) => busDynParam(m, Number(o.bus), b, o.param, { to: dynValue(o) }))
 							},
+							learn: ({ options: o }: { options: BusDynValueOptions }) => learnBus(o.bus, `${b}_${o.param}`, o.param),
 						},
 					],
 					[
@@ -559,6 +589,7 @@ export function UpdateActions(self: ModuleInstance): void {
 				callback: async ({ options: o }: { options: BusLevelOptions }) => {
 					await self.write((m) => busDynMakeup(m, Number(o.bus), { to: Number(o.db) }))
 				},
+				learn: ({ options: o }: { options: BusLevelOptions }) => learnBus(o.bus, 'makeup', 'db'),
 			},
 			bus_dyn_makeup_step: {
 				name: 'Bus Dynamics (Global): makeup gain up or down',
@@ -609,6 +640,8 @@ export function UpdateActions(self: ModuleInstance): void {
 							callback: async ({ options: o }: { options: DynValueOptions }) => {
 								await self.write((m) => dynamicsParam(m, self.strip(m, o.strip), b, o.param, { to: dynValue(o) }))
 							},
+							learn: ({ options: o }: { options: DynValueOptions }) =>
+								learnChannel(o.strip, `${b}_${o.param}`, o.param),
 						},
 					],
 					[
@@ -658,6 +691,10 @@ export function UpdateActions(self: ModuleInstance): void {
 				callback: async ({ options: o }: { options: EqBandOptions & { type: number } }) => {
 					await self.write((m) => eqBandType(m, self.strip(m, o.strip), Number(o.band), Number(o.type)))
 				},
+				learn: ({ options: o }: { options: EqBandOptions & { type: number } }) => {
+					const m = current()
+					return m ? learnType(channelSetting(m, self.strip(m, o.strip), `eq${o.band}_type`)) : undefined
+				},
 			},
 			eq_band: {
 				name: 'EQ: band frequency, gain or Q',
@@ -666,6 +703,8 @@ export function UpdateActions(self: ModuleInstance): void {
 				callback: async ({ options: o }: { options: EqValueOptions }) => {
 					await self.write((m) => eqBandParam(m, self.strip(m, o.strip), Number(o.band), o.param, { to: eqValue(o) }))
 				},
+				learn: ({ options: o }: { options: EqValueOptions }) =>
+					learnChannel(o.strip, `eq${o.band}_${o.param}`, o.param),
 			},
 			eq_band_step: {
 				name: 'EQ: band frequency, gain or Q up or down',
@@ -703,6 +742,7 @@ export function UpdateActions(self: ModuleInstance): void {
 				callback: async ({ options: o }: { options: { strip: number; db: number } }) => {
 					await self.write((m) => dynamicsMakeup(m, self.strip(m, o.strip), { to: Number(o.db) }))
 				},
+				learn: ({ options: o }: { options: { strip: number; db: number } }) => learnChannel(o.strip, 'makeup', 'db'),
 			},
 			dyn_makeup_step: {
 				name: 'Dynamics (Global): makeup gain up or down',
@@ -779,6 +819,7 @@ export function UpdateActions(self: ModuleInstance): void {
 			callback: async ({ options: o }) => {
 				await self.write((m) => stripFader(m, self.strip(m, o.strip), Number(o.bus), { to: Number(o.db) }))
 			},
+			learn: ({ options: o }) => learned('db', tenths(sendOf(o)?.faderGain)),
 		},
 		strip_fader_step: {
 			name: 'Strip: fader up or down',
@@ -800,6 +841,7 @@ export function UpdateActions(self: ModuleInstance): void {
 			callback: async ({ options: o }) => {
 				await self.write((m) => stripPan(m, self.strip(m, o.strip), Number(o.bus), { to: Number(o.pan) }))
 			},
+			learn: ({ options: o }) => learned('pan', sendOf(o)?.pan),
 		},
 		strip_pan_step: {
 			name: 'Strip: pan left or right',
@@ -820,6 +862,7 @@ export function UpdateActions(self: ModuleInstance): void {
 			callback: async ({ options: o }) => {
 				await self.write((m) => busMaster(m, Number(o.bus), { to: Number(o.db) }))
 			},
+			learn: ({ options: o }) => learned('db', tenths(current()?.bus(Number(o.bus))?.masterGain)),
 		},
 		bus_master_step: {
 			name: 'Bus: master up or down',
@@ -877,6 +920,7 @@ export function UpdateActions(self: ModuleInstance): void {
 			callback: async ({ options: o }) => {
 				await self.write((m) => preampMode(m, Number(o.preamp), Number(o.mode)))
 			},
+			learn: ({ options: o }) => learned('mode', current()?.preamp(Number(o.preamp))?.mode),
 		},
 		preamp_gain: {
 			name: 'Preamp: gain',
@@ -889,6 +933,7 @@ export function UpdateActions(self: ModuleInstance): void {
 			callback: async ({ options: o }) => {
 				await self.write((m) => preampGain(m, Number(o.preamp), { to: Number(o.db) }))
 			},
+			learn: ({ options: o }) => learned('db', tenths(current()?.preamp(Number(o.preamp))?.gain)),
 		},
 		preamp_gain_step: {
 			name: 'Preamp: gain up or down',

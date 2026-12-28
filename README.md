@@ -49,12 +49,48 @@ See [HELP.md](./companion/HELP.md) for users and [LICENSE](./LICENSE)
 | `src/talkback.ts`                                                          | What a TALK key sends on press and release: a tap latches, a hold talks only while held; and which buses still need talkback turned off after a dropped connection                                                                                                                                                                                                              |
 | `src/selection.ts`                                                         | The selected input the ▲ / ▼ keys step through (connected inputs, on-screen order), kept in the module only; resolves the "Selected input" strip choice                                                                                                                                                                                                                         |
 | `src/variables.ts`, `src/feedbacks.ts`, `src/actions.ts`, `src/presets.ts` | What Companion shows and offers: variables, feedbacks, actions (each built through `writes.ts`) and ready-made buttons                                                                                                                                                                                                                                                          |
+| `src/processing.ts`                                                        | The settings of each EQ and dynamics, one at a time, for the value feedbacks `channel_value` and `bus_value`                                                                                                                                                                                                                                                                    |
 | `src/__tests__/`                                                           | Tests, with a pretend Anubis (`fake-anubis.ts`) serving a trimmed, anonymised copy of the real state                                                                                                                                                                                                                                                                            |
 
 Variables and feedbacks address strips by id, so moving strips on the
 Anubis doesn't change what a button shows. `strip_<id>_*` variables are
 for the MIXER bus, `strip_<id>_bus<B>_*` for the others; the feedbacks
 take any bus.
+
+### Meter bars: how they work, and why they're drawn here
+
+The level bar (`level_meter`) and the gain-reduction bar (`gr_meter`) are
+**advanced feedbacks that return an image**. Companion's guidelines
+discourage that: they recommend its own gauge element, and say advanced
+feedbacks will probably be removed in a later major version of the module
+API. It is a deliberate exception, because the meters are central to what
+this module is for.
+
+**How:** the Anubis pushes every meter ten times a second. The module keeps
+the last minute of readings for each one, works out the level, peak and
+clip, and draws the bar as a small bitmap, only as big as the bar itself.
+Companion places it over the button and leaves the text alone. Nothing is
+drawn unless the connection's meter options are on, and a bar disappears
+when the pushes stop for 2 seconds, so an old level never looks live.
+
+**Why not a gauge** (checked against module API 2.2): a gauge shows one
+value with one marker, at that value. A meter here shows, in a few pixels:
+
+- both sides of a pair or stereo bus, with gain reduction beside them
+- a peak line separate from the level, with a hold time each button can set
+- a clip mark at the end of the bar while a clip is held
+- on a button that follows it, the post-fader level on a chosen bus
+
+Something close could be stacked from several gauges, each fed by a value of
+its own, but only on layered buttons, and every meter button would have to
+be put together that way. One feedback does it all on any button, simple
+ones and Companion's simple presets included.
+
+**If advanced feedbacks go:** the drawing (`src/meters.ts`) doesn't depend
+on them. A value feedback can return the same picture as a PNG data URI for
+an image element to show. That means encoding a PNG for each bar on each
+push, and setting up every meter button again, so it waits until it's
+needed.
 
 ## Safety
 
@@ -223,12 +259,34 @@ package versions at least three days old.
       and its warning clears by itself; a stopped connection reports
       nothing more; talkback let go while disconnected is turned off on
       reconnecting.
+- [x] Closer to Companion's guidelines (0.5.0): module API 2.2 (needs
+      Companion 5.1); levels as numbers, with `_gain_text` beside them for
+      showing; EQ and dynamics settings as value feedbacks instead of over
+      a thousand variables; "Learn" on the actions that set a value; dial
+      presets; presets as templates. Not discovery on the network: the
+      Anubis doesn't advertise itself over mDNS.
 - [x] Try 0.4.1 on a real unit: fast dial turns, two dials at once, and a
       TALK key let go while the connection is cut. Done 2026-12-28 with the
       module's own code, not from Companion: every dial landed on the exact
       level. Found there, and fixed: a talk-off whose answer was lost was
       remembered after it had worked, so the next reconnection could turn
       off talkback someone else had started.
+- [ ] Try 0.5.0 on a real unit: place a template preset and a dial, and
+      use Learn. So far they have only run against the pretend Anubis, not
+      in Companion either.
+- [ ] Decide whether to cut the variables further (proposed 2026-12-21; a
+      unit with 44 strips and 12 buses has 1,614 with all meters on).
+      First step, best done before 0.5.0 is used: a `strip_value` feedback
+      (level, its text, pan, mute, solo of a strip on any bus) in place of
+      `strip_<id>_bus<B>_*`, 774 of them, and no `_dim` / `_mono` on buses
+      without those buttons (about 18). Leaves about 820. Keep the names,
+      MIXER levels, mutes, solos and input lists as variables, and the
+      hidden half of a linked pair, or variables would come and go with
+      linking.
+- [ ] Then decide whether the meter readings (253 of the 1,614) become a
+      value feedback too, so that only those a button shows are worked
+      out 10 times a second. Leaves about 570. The bars don't change; the
+      meter presets' text does.
 - [ ] Check what units the DYNAMICS bus stores its attack and release in
       (it holds 2 and 200, outside the web UI's µs ranges): turn its
       attack knob in the web UI once, with nothing playing, and read back

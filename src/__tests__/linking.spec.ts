@@ -61,7 +61,7 @@ describe('a linked pair is unlinked', () => {
 		for (const [path, value] of unlinkAvio) applyChange(tree, path, value)
 		const m = new AnubisModel(tree)
 		expect(m.strip(1200)?.sends.get(0)?.faderGain).toBe(-170)
-		expect(variableValues(m).strip_1200_gain).toBe('-17.0')
+		expect(variableValues(m)).toMatchObject({ strip_1200_gain: -17, strip_1200_gain_text: '-17.0' })
 	})
 })
 

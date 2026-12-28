@@ -1,10 +1,18 @@
-// Ready-made buttons, built from the Anubis's own strips, buses and
-// preamps (so they appear once its state has been read). Each one is a
-// write action with the feedback that shows its state. Strip presets are
-// for the MIXER bus; the actions take any bus once placed.
+// Ready-made buttons for the Anubis's own strips, buses and preamps (so they
+// appear once its state has been read). Each one is a write action with the
+// feedback that shows its state. A kind of button that every strip, bus or
+// preamp has is one preset, listed once for each as a template group: which
+// one it is for is a local variable of the button (`strip`, `bus` or
+// `preamp`), so it can be pointed at another after it's placed. Strip
+// presets are for the MIXER bus; the actions take any bus once placed.
 
-import type { CompanionPresetDefinitions, CompanionPresetSection } from '@companion-module/base'
-import type { CompanionButtonStyleProps } from '@companion-module/base'
+import type {
+	CompanionButtonStyleProps,
+	CompanionPresetDefinitions,
+	CompanionPresetGroup,
+	CompanionPresetLocalVariable,
+	CompanionPresetSection,
+} from '@companion-module/base'
 import {
 	BLACK,
 	BLUE,
@@ -25,6 +33,7 @@ import { DEFAULT_HOLD_MS } from './talkback.js'
 import { SELECTED_INPUT } from './selection.js'
 import { meterVariable } from './variables.js'
 import type { LevelMeter } from './meters.js'
+import type { Bus } from './model.js'
 
 const MIXER_BUS = 0
 /** dB at the bottom of the gain-reduction presets' bar */
@@ -38,6 +47,25 @@ const METER_TEXT_SIZE = '7'
 
 const style = (text: string): CompanionButtonStyleProps => ({ text, size: 'auto', color: WHITE, bgcolor: BLACK })
 
+const UP_DOWN = [
+	['up', 1],
+	['down', -1],
+] as const
+
+const LOCAL_HINT = 'Which one a placed button is for is its local variable: change that to point it at another'
+
+/** What a template's buttons differ by, a local variable of each button */
+type Target = 'strip' | 'bus' | 'preamp'
+type Item = { id: number; label: string }
+
+const local = (variable: Target) => `$(local:${variable})`
+/** An option that follows the button's local variable */
+const chosen = (variable: Target) => ({ isExpression: true as const, value: local(variable) })
+const choose = (variable: Target, items: readonly Item[]): CompanionPresetLocalVariable[] => [
+	{ variableType: 'simple', variableName: variable, startupValue: items[0]?.id ?? 0 },
+]
+const capitalised = (text: string) => text[0] + text.slice(1).toLowerCase()
+
 export function UpdatePresets(self: ModuleInstance): void {
 	const model = self.anubis?.model ?? null
 	const presets: CompanionPresetDefinitions<ModuleSchema> = {}
@@ -48,60 +76,102 @@ export function UpdatePresets(self: ModuleInstance): void {
 	}
 	const v = (name: string) => `$(${self.label}:${name})`
 
-	// Strips: mute, solo, fader up and down, on MIXER
-	const strips: string[] = []
-	for (const { id, label } of stripChoices(model)) {
-		const strip = model.strip(id)
-		if (!strip) continue
-		const target = { strip: id, bus: MIXER_BUS }
-		// Greyed out while the input is disconnected, as the web UI does (the Anubis refuses mute and solo then)
-		const disconnected = {
-			feedbackId: 'strip_disconnected',
-			options: { strip: id },
-			style: { bgcolor: GREY, color: WHITE },
-		} as const
-		if (strip.hasMuteSolo) {
-			presets[`strip_mute_${id}`] = {
-				type: 'simple',
-				name: `${label}: mute`,
-				style: style(`${label}\nMUTE`),
-				steps: [{ down: [{ actionId: 'strip_mute', options: { ...target, set: 'toggle' } }], up: [] }],
-				feedbacks: [{ feedbackId: 'strip_mute', options: target, style: { bgcolor: RED, color: WHITE } }, disconnected],
-			}
-			presets[`strip_solo_${id}`] = {
-				type: 'simple',
-				name: `${label}: solo`,
-				style: style(`${label}\nSOLO`),
-				steps: [{ down: [{ actionId: 'strip_solo', options: { ...target, set: 'toggle' } }], up: [] }],
-				feedbacks: [
-					{ feedbackId: 'strip_solo', options: target, style: { bgcolor: YELLOW, color: BLACK } },
-					disconnected,
-				],
-			}
-			strips.push(`strip_mute_${id}`, `strip_solo_${id}`)
-		}
-		if (strip.hasFader) {
-			for (const [dir, db] of [
-				['up', 1],
-				['down', -1],
-			] as const) {
-				presets[`strip_fader_${dir}_${id}`] = {
-					type: 'simple',
-					name: `${label}: fader ${dir} 1 dB`,
-					style: style(`${label}\n${dir === 'up' ? '+' : '-'}1 dB\n${v(`strip_${id}_gain`)}`),
-					steps: [{ down: [{ actionId: 'strip_fader_step', options: { ...target, db } }], up: [] }],
-					feedbacks: [],
-				}
-				strips.push(`strip_fader_${dir}_${id}`)
-			}
+	/** Buttons made from one preset, one for each of `items` (none: no group) */
+	const template = (presetId: string, name: string, variable: Target, items: Item[]): CompanionPresetGroup[] =>
+		items.length === 0
+			? []
+			: [
+					{
+						id: presetId,
+						type: 'template',
+						name,
+						presetId,
+						templateVariableName: variable,
+						templateValues: items.map(({ id, label }) => ({ name: `${label}: ${name.toLowerCase()}`, value: id })),
+					},
+				]
+	const section = (id: string, name: string, groups: CompanionPresetGroup[][], description?: string): void => {
+		const definitions = groups.flat()
+		if (definitions.length > 0) sections.push({ id, name, description, definitions })
+	}
+
+	// Strips on MIXER: mute, solo, fader up and down, and a dial
+	const stripItems = stripChoices(model)
+	const muteStrips = stripItems.filter(({ id }) => model.strip(id)?.hasMuteSolo)
+	const faderStrips = stripItems.filter(({ id }) => model.strip(id)?.hasFader)
+	const strip = { strip: chosen('strip') }
+	const stripBus = { ...strip, bus: MIXER_BUS }
+	const stripName = v(`strip_${local('strip')}_label`)
+	const stripLevel = v(`strip_${local('strip')}_gain_text`)
+	// Greyed out while the input is disconnected, as the web UI does (the Anubis refuses mute and solo then)
+	const disconnected = (target: typeof strip | { strip: number }) =>
+		({ feedbackId: 'strip_disconnected', options: target, style: { bgcolor: GREY, color: WHITE } }) as const
+	const muted = (target: typeof stripBus | { strip: number; bus: number }) =>
+		({ feedbackId: 'strip_mute', options: target, style: { bgcolor: RED, color: WHITE } }) as const
+	const soloed = (target: typeof stripBus | { strip: number; bus: number }) =>
+		({ feedbackId: 'strip_solo', options: target, style: { bgcolor: YELLOW, color: BLACK } }) as const
+	presets.strip_mute = {
+		type: 'simple',
+		name: 'Strip: mute (MIXER)',
+		style: style(`${stripName}\nMUTE`),
+		steps: [{ down: [{ actionId: 'strip_mute', options: { ...stripBus, set: 'toggle' } }], up: [] }],
+		feedbacks: [muted(stripBus), disconnected(strip)],
+		localVariables: choose('strip', muteStrips),
+	}
+	presets.strip_solo = {
+		type: 'simple',
+		name: 'Strip: solo (MIXER)',
+		style: style(`${stripName}\nSOLO`),
+		steps: [{ down: [{ actionId: 'strip_solo', options: { ...stripBus, set: 'toggle' } }], up: [] }],
+		feedbacks: [soloed(stripBus), disconnected(strip)],
+		localVariables: choose('strip', muteStrips),
+	}
+	for (const [dir, db] of UP_DOWN) {
+		presets[`strip_fader_${dir}`] = {
+			type: 'simple',
+			name: `Strip: fader ${dir} 1 dB (MIXER)`,
+			style: style(`${stripName}\n${db > 0 ? '+' : '-'}1 dB\n${stripLevel}`),
+			steps: [{ down: [{ actionId: 'strip_fader_step', options: { ...stripBus, db } }], up: [] }],
+			feedbacks: [],
+			localVariables: choose('strip', faderStrips),
 		}
 	}
-	sections.push({ id: 'strips', name: 'Strips (MIXER)', definitions: strips })
+	presets.strip_dial = {
+		type: 'simple',
+		name: 'Strip: dial (MIXER)',
+		notes: 'Turn for the fader, 1 dB a step; push to mute.',
+		style: style(`${stripName}\n${stripLevel}`),
+		steps: [
+			{
+				down: [{ actionId: 'strip_mute', options: { ...stripBus, set: 'toggle' } }],
+				up: [],
+				rotate_left: [{ actionId: 'strip_fader_step', options: { ...stripBus, db: -1 } }],
+				rotate_right: [{ actionId: 'strip_fader_step', options: { ...stripBus, db: 1 } }],
+			},
+		],
+		feedbacks: [muted(stripBus), disconnected(strip)],
+		localVariables: choose('strip', faderStrips),
+	}
+	section(
+		'strips',
+		'Strips (MIXER)',
+		[
+			template('strip_mute', 'Mute', 'strip', muteStrips),
+			template('strip_solo', 'Solo', 'strip', muteStrips),
+			template('strip_fader_up', 'Fader up 1 dB', 'strip', faderStrips),
+			template('strip_fader_down', 'Fader down 1 dB', 'strip', faderStrips),
+			template('strip_dial', 'Dial: fader, push to mute', 'strip', faderStrips),
+		],
+		LOCAL_HINT,
+	)
 
 	// Selected input: ▲ / ▼ step through the connected inputs in the
 	// Anubis's order; the name key and the mute, solo and fader keys follow
 	if (model.shownInputs().length > 0) {
 		const selected = { strip: SELECTED_INPUT, bus: MIXER_BUS }
+		const selectedStrip = { strip: SELECTED_INPUT }
+		const name = v('selected_input_name')
+		const level = v('selected_input_gain_text')
 		const select: string[] = []
 		const add = (key: string, preset: (typeof presets)[string]) => {
 			presets[key] = preset
@@ -117,15 +187,9 @@ export function UpdatePresets(self: ModuleInstance): void {
 		add('input_selected', {
 			type: 'simple',
 			name: 'Selected input: name and level (MIXER)',
-			style: style(`${v('selected_input_name')}\n${v('selected_input_gain')}`),
+			style: style(`${name}\n${level}`),
 			steps: [{ down: [], up: [] }],
-			feedbacks: [
-				{
-					feedbackId: 'strip_disconnected',
-					options: { strip: SELECTED_INPUT },
-					style: { bgcolor: GREY, color: WHITE },
-				},
-			],
+			feedbacks: [disconnected(selectedStrip)],
 		})
 		add('input_next', {
 			type: 'simple',
@@ -134,157 +198,224 @@ export function UpdatePresets(self: ModuleInstance): void {
 			steps: [{ down: [{ actionId: 'input_select', options: { step: 'next' } }], up: [] }],
 			feedbacks: [],
 		})
-		const disconnected = {
-			feedbackId: 'strip_disconnected',
-			options: { strip: SELECTED_INPUT },
-			style: { bgcolor: GREY, color: WHITE },
-		} as const
 		add('input_selected_mute', {
 			type: 'simple',
 			name: 'Selected input: mute (MIXER)',
-			style: style(`${v('selected_input_name')}\nMUTE`),
+			style: style(`${name}\nMUTE`),
 			steps: [{ down: [{ actionId: 'strip_mute', options: { ...selected, set: 'toggle' } }], up: [] }],
-			feedbacks: [{ feedbackId: 'strip_mute', options: selected, style: { bgcolor: RED, color: WHITE } }, disconnected],
+			feedbacks: [muted(selected), disconnected(selectedStrip)],
 		})
 		add('input_selected_solo', {
 			type: 'simple',
 			name: 'Selected input: solo (MIXER)',
-			style: style(`${v('selected_input_name')}\nSOLO`),
+			style: style(`${name}\nSOLO`),
 			steps: [{ down: [{ actionId: 'strip_solo', options: { ...selected, set: 'toggle' } }], up: [] }],
-			feedbacks: [
-				{ feedbackId: 'strip_solo', options: selected, style: { bgcolor: YELLOW, color: BLACK } },
-				disconnected,
-			],
+			feedbacks: [soloed(selected), disconnected(selectedStrip)],
 		})
-		for (const [dir, db] of [
-			['up', 1],
-			['down', -1],
-		] as const)
+		for (const [dir, db] of UP_DOWN)
 			add(`input_selected_fader_${dir}`, {
 				type: 'simple',
 				name: `Selected input: fader ${dir} 1 dB (MIXER)`,
-				style: style(`${v('selected_input_name')}\n${dir === 'up' ? '+' : '-'}1 dB\n${v('selected_input_gain')}`),
+				style: style(`${name}\n${db > 0 ? '+' : '-'}1 dB\n${level}`),
 				steps: [{ down: [{ actionId: 'strip_fader_step', options: { ...selected, db } }], up: [] }],
 				feedbacks: [],
 			})
+		add('input_select_dial', {
+			type: 'simple',
+			name: 'Selected input: dial to choose it (push: the first)',
+			style: style(`INPUT\n${name}`),
+			steps: [
+				{
+					down: [{ actionId: 'input_select', options: { step: 'first' } }],
+					up: [],
+					rotate_left: [{ actionId: 'input_select', options: { step: 'previous' } }],
+					rotate_right: [{ actionId: 'input_select', options: { step: 'next' } }],
+				},
+			],
+			feedbacks: [disconnected(selectedStrip)],
+		})
+		add('input_selected_dial', {
+			type: 'simple',
+			name: 'Selected input: fader dial (MIXER; push to mute)',
+			style: style(`${name}\n${level}`),
+			steps: [
+				{
+					down: [{ actionId: 'strip_mute', options: { ...selected, set: 'toggle' } }],
+					up: [],
+					rotate_left: [{ actionId: 'strip_fader_step', options: { ...selected, db: -1 } }],
+					rotate_right: [{ actionId: 'strip_fader_step', options: { ...selected, db: 1 } }],
+				},
+			],
+			feedbacks: [muted(selected), disconnected(selectedStrip)],
+		})
 		sections.push({ id: 'selected_input', name: 'Selected input (step through)', definitions: select })
 	}
 
-	// Buses: mute everywhere; dim and mono where the bus has them
-	const busses: string[] = []
-	for (const { id, label } of busChoices(model)) {
-		const bus = model.bus(id)
-		if (!bus) continue
-		const buttons = [['mute', 'MUTE', RED, WHITE]] as [string, string, number, number][]
-		if (bus.monitors) buttons.push(['dim', 'DIM', ORANGE, BLACK], ['mono', 'MONO', BLUE, WHITE])
-		for (const [button, text, bgcolor, color] of buttons) {
-			const key = `bus_${button}_${id}`
-			const actionId = `bus_${button}` as 'bus_mute' | 'bus_dim' | 'bus_mono'
-			presets[key] = {
-				type: 'simple',
-				name: `${label}: ${button}`,
-				style: style(`${label}\n${text}`),
-				steps: [{ down: [{ actionId, options: { bus: id, set: 'toggle' } }], up: [] }],
-				feedbacks: [{ feedbackId: actionId, options: { bus: id }, style: { bgcolor, color } }],
-			}
-			busses.push(key)
-		}
-	}
-	sections.push({ id: 'busses', name: 'Buses', definitions: busses })
-
-	// Preamps: the switches each preamp has, and gain up and down
-	const preamps: string[] = []
-	for (const p of model.preamps()) {
-		const switches = [
-			['48V', 'preamp_48v', 'phantom', '48V', RED],
-			['phase', 'preamp_phase', 'phase', 'PHASE', BLUE],
-			['lowCut', 'preamp_lowcut', 'lowCut', 'LOW CUT', BLUE],
-			['cut', 'preamp_cut', 'cut', 'CUT', RED],
-			['lock', 'preamp_lock', 'lock', 'LOCK', ORANGE],
-		] as const
-		for (const [capability, actionId, setting, text, bgcolor] of switches) {
-			if (p.capabilities[capability] !== true) continue
-			const key = `${actionId}_${p.inputId}`
-			presets[key] = {
-				type: 'simple',
-				name: `${p.name} preamp: ${text.toLowerCase()}`,
-				style: style(`${p.name}\n${text}`),
-				steps: [{ down: [{ actionId, options: { preamp: p.inputId, set: 'toggle' } }], up: [] }],
-				feedbacks: [
-					{
-						feedbackId: 'preamp_setting',
-						options: { preamp: p.inputId, setting },
-						style: { bgcolor, color: WHITE },
-					},
-				],
-			}
-			preamps.push(key)
-		}
-		for (const [dir, db] of [
-			['up', 1],
-			['down', -1],
-		] as const) {
-			const key = `preamp_gain_${dir}_${p.inputId}`
-			presets[key] = {
-				type: 'simple',
-				name: `${p.name} preamp: gain ${dir} 1 dB`,
-				style: style(`${p.name}\nGAIN ${dir === 'up' ? '+' : '-'}1\n${v(`preamp_${p.inputId}_gain`)}`),
-				steps: [{ down: [{ actionId: 'preamp_gain_step', options: { preamp: p.inputId, db } }], up: [] }],
-				feedbacks: [],
-			}
-			preamps.push(key)
-		}
-	}
-	sections.push({ id: 'preamps', name: 'Preamps', definitions: preamps })
-
-	// Talkback: a tap latches, a hold talks while held; to each cue bus with
-	// a TALK button and to all of them; and the talkback's source
-	const talk: string[] = []
-	for (const { id, label } of busChoices(model)) {
-		if (!model.bus(id)?.hasTalk) continue
-		const options = { bus: id }
-		presets[`talk_cue_${id}`] = {
+	// Buses: mute and a master dial everywhere; dim and mono where the bus has them
+	const busItems = busChoices(model)
+	const busWhere = (has: (bus: Bus) => boolean) =>
+		busItems.filter(({ id }) => {
+			const bus = model.bus(id)
+			return bus !== undefined && has(bus)
+		})
+	const bus = { bus: chosen('bus') }
+	const busName = v(`bus_${local('bus')}_name`)
+	const monitorBusses = busWhere((b) => b.monitors)
+	for (const [button, text, bgcolor, color, items] of [
+		['mute', 'MUTE', RED, WHITE, busItems],
+		['dim', 'DIM', ORANGE, BLACK, monitorBusses],
+		['mono', 'MONO', BLUE, WHITE, monitorBusses],
+	] as const) {
+		presets[`bus_${button}`] = {
 			type: 'simple',
-			name: `Talk to ${label} (tap to latch, hold to talk)`,
-			style: style(`TALK\n${label}`),
+			name: `Bus: ${button}`,
+			style: style(`${busName}\n${text}`),
+			steps: [{ down: [{ actionId: `bus_${button}`, options: { ...bus, set: 'toggle' } }], up: [] }],
+			feedbacks: [{ feedbackId: `bus_${button}`, options: bus, style: { bgcolor, color } }],
+			localVariables: choose('bus', items),
+		}
+	}
+	presets.bus_dial = {
+		type: 'simple',
+		name: 'Bus: master dial',
+		notes: 'Turn for the master level, 1 dB a step; push to mute.',
+		style: style(`${busName}\n${v(`bus_${local('bus')}_gain_text`)}`),
+		steps: [
+			{
+				down: [{ actionId: 'bus_mute', options: { ...bus, set: 'toggle' } }],
+				up: [],
+				rotate_left: [{ actionId: 'bus_master_step', options: { ...bus, db: -1 } }],
+				rotate_right: [{ actionId: 'bus_master_step', options: { ...bus, db: 1 } }],
+			},
+		],
+		feedbacks: [{ feedbackId: 'bus_mute', options: bus, style: { bgcolor: RED, color: WHITE } }],
+		localVariables: choose('bus', busItems),
+	}
+	section(
+		'busses',
+		'Buses',
+		[
+			template('bus_mute', 'Mute', 'bus', busItems),
+			template('bus_dim', 'Dim', 'bus', monitorBusses),
+			template('bus_mono', 'Mono', 'bus', monitorBusses),
+			template('bus_dial', 'Dial: master, push to mute', 'bus', busItems),
+		],
+		LOCAL_HINT,
+	)
+
+	// Preamps: the switches each preamp has, gain up and down, and a dial
+	const preampItems = model.preamps().map((p) => ({ id: p.inputId, label: p.name }))
+	const preamp = { preamp: chosen('preamp') }
+	const preampName = v(`strip_${local('preamp')}_name`)
+	const preampGain = v(`preamp_${local('preamp')}_gain`)
+	const preampGroups: CompanionPresetGroup[][] = []
+	for (const [capability, actionId, setting, text, bgcolor] of [
+		['48V', 'preamp_48v', 'phantom', '48V', RED],
+		['phase', 'preamp_phase', 'phase', 'PHASE', BLUE],
+		['lowCut', 'preamp_lowcut', 'lowCut', 'LOW CUT', BLUE],
+		['cut', 'preamp_cut', 'cut', 'CUT', RED],
+		['lock', 'preamp_lock', 'lock', 'LOCK', ORANGE],
+	] as const) {
+		const items = preampItems.filter(({ id }) => model.preamp(id)?.capabilities[capability] === true)
+		if (items.length === 0) continue
+		presets[actionId] = {
+			type: 'simple',
+			name: `Preamp: ${text.toLowerCase()}`,
+			style: style(`${preampName}\n${text}`),
+			steps: [{ down: [{ actionId, options: { ...preamp, set: 'toggle' } }], up: [] }],
+			feedbacks: [{ feedbackId: 'preamp_setting', options: { ...preamp, setting }, style: { bgcolor, color: WHITE } }],
+			localVariables: choose('preamp', items),
+		}
+		preampGroups.push(template(actionId, text === '48V' ? '48 V' : capitalised(text), 'preamp', items))
+	}
+	if (preampItems.length > 0) {
+		for (const [dir, db] of UP_DOWN) {
+			presets[`preamp_gain_${dir}`] = {
+				type: 'simple',
+				name: `Preamp: gain ${dir} 1 dB`,
+				style: style(`${preampName}\nGAIN ${db > 0 ? '+' : '-'}1\n${preampGain}`),
+				steps: [{ down: [{ actionId: 'preamp_gain_step', options: { ...preamp, db } }], up: [] }],
+				feedbacks: [],
+				localVariables: choose('preamp', preampItems),
+			}
+			preampGroups.push(template(`preamp_gain_${dir}`, `Gain ${dir} 1 dB`, 'preamp', preampItems))
+		}
+		presets.preamp_dial = {
+			type: 'simple',
+			name: 'Preamp: gain dial',
+			notes: 'Turn for the gain, 1 dB a step. A push does nothing.',
+			style: style(`${preampName}\nGAIN\n${preampGain}`),
 			steps: [
 				{
-					down: [{ actionId: 'talk_cue_button', options: { ...options, event: 'press', hold: DEFAULT_HOLD_MS } }],
-					up: [{ actionId: 'talk_cue_button', options: { ...options, event: 'release', hold: DEFAULT_HOLD_MS } }],
+					down: [],
+					up: [],
+					rotate_left: [{ actionId: 'preamp_gain_step', options: { ...preamp, db: -1 } }],
+					rotate_right: [{ actionId: 'preamp_gain_step', options: { ...preamp, db: 1 } }],
 				},
 			],
-			feedbacks: [{ feedbackId: 'talk_cue', options, style: { bgcolor: ORANGE, color: BLACK } }],
+			feedbacks: [],
+			localVariables: choose('preamp', preampItems),
 		}
-		talk.push(`talk_cue_${id}`)
+		preampGroups.push(template('preamp_dial', 'Dial: gain', 'preamp', preampItems))
 	}
-	// C > M: each cue bus with its own mix on the monitors, toggled
-	for (const { id, label } of busChoices(model)) {
-		if (!model.bus(id)?.hasCueToMonitors || model.cueReturnStrip(id) === undefined) continue
-		const options = { bus: id }
-		presets[`cue_to_monitors_${id}`] = {
+	section('preamps', 'Preamps', preampGroups, LOCAL_HINT)
+
+	// Talkback: a tap latches, a hold talks while held; to each cue bus with
+	// a TALK button and to all of them; C > M and M > C; and the source
+	const talkBusses = busWhere((b) => b.hasTalk)
+	const cueBusses = busWhere((b) => b.hasCueToMonitors && model.cueReturnStrip(b.id) !== undefined)
+	const talkStrips = stripItems.filter(({ id }) => {
+		const s = model.strip(id)
+		return s?.canTalk && [...s.sends.values()].some((send) => send.visible && model.bus(send.bus)?.type === 1)
+	})
+	const talkEvents = {
+		press: { event: 'press', hold: DEFAULT_HOLD_MS },
+		release: { event: 'release', hold: DEFAULT_HOLD_MS },
+	} as const
+	const allCues: string[] = []
+	if (talkBusses.length > 0) {
+		presets.talk_cue = {
 			type: 'simple',
-			name: `${label} on the monitors (C > M)`,
-			style: style(`C > M\n${label}`),
-			steps: [{ down: [{ actionId: 'cue_to_monitors', options: { ...options, set: 'toggle' } }], up: [] }],
-			feedbacks: [{ feedbackId: 'cue_to_monitors', options, style: { bgcolor: YELLOW, color: BLACK } }],
+			name: 'Talk to a cue bus',
+			notes: 'Tap to latch, hold to talk while held.',
+			style: style(`TALK\n${busName}`),
+			steps: [
+				{
+					down: [{ actionId: 'talk_cue_button', options: { ...bus, ...talkEvents.press } }],
+					up: [{ actionId: 'talk_cue_button', options: { ...bus, ...talkEvents.release } }],
+				},
+			],
+			feedbacks: [{ feedbackId: 'talk_cue', options: bus, style: { bgcolor: ORANGE, color: BLACK } }],
+			localVariables: choose('bus', talkBusses),
 		}
-		talk.push(`cue_to_monitors_${id}`)
-	}
-	// M > C: the monitor mix to each cue bus with its own mix, toggled, and to all of them
-	const monToCue: string[] = []
-	for (const { id, label } of busChoices(model)) {
-		if (!model.bus(id)?.hasCueToMonitors || model.cueReturnStrip(id) === undefined) continue
-		const options = { bus: id }
-		presets[`monitors_to_cue_${id}`] = {
+		presets.talk_all = {
 			type: 'simple',
-			name: `Monitor mix to ${label} (M > C)`,
-			style: style(`M > C\n${label}`),
-			steps: [{ down: [{ actionId: 'monitors_to_cue', options: { ...options, set: 'toggle' } }], up: [] }],
-			feedbacks: [{ feedbackId: 'monitors_to_cue', options, style: { bgcolor: YELLOW, color: BLACK } }],
+			name: 'Talk to all cue buses (tap to latch, hold to talk)',
+			style: style('TALK\nALL'),
+			steps: [
+				{
+					down: [{ actionId: 'talk_all_button', options: talkEvents.press }],
+					up: [{ actionId: 'talk_all_button', options: talkEvents.release }],
+				},
+			],
+			feedbacks: [{ feedbackId: 'talk_any', options: {}, style: { bgcolor: ORANGE, color: BLACK } }],
 		}
-		monToCue.push(`monitors_to_cue_${id}`)
+		allCues.push('talk_all')
 	}
-	if (monToCue.length > 0) {
+	if (cueBusses.length > 0) {
+		for (const [actionId, name, text] of [
+			['cue_to_monitors', 'Cue bus on the monitors (C > M)', 'C > M'],
+			['monitors_to_cue', 'Monitor mix to a cue bus (M > C)', 'M > C'],
+		] as const) {
+			presets[actionId] = {
+				type: 'simple',
+				name,
+				style: style(`${text}\n${busName}`),
+				steps: [{ down: [{ actionId, options: { ...bus, set: 'toggle' } }], up: [] }],
+				feedbacks: [{ feedbackId: actionId, options: bus, style: { bgcolor: YELLOW, color: BLACK } }],
+				localVariables: choose('bus', cueBusses),
+			}
+		}
 		presets.monitors_to_cue_all = {
 			type: 'simple',
 			name: 'Monitor mix to every cue bus (M > C ALL), or clear',
@@ -292,57 +423,51 @@ export function UpdatePresets(self: ModuleInstance): void {
 			steps: [{ down: [{ actionId: 'monitors_to_cue_all', options: { set: 'toggle' } }], up: [] }],
 			feedbacks: [{ feedbackId: 'monitors_to_cue_any', options: {}, style: { bgcolor: YELLOW, color: BLACK } }],
 		}
-		monToCue.push('monitors_to_cue_all')
+		allCues.push('monitors_to_cue_all')
 	}
-	talk.push(...monToCue)
-	if (talk.length > 0) {
-		presets.talk_all = {
+	if (talkStrips.length > 0) {
+		presets.talk_input = {
 			type: 'simple',
-			name: 'Talk to all cue buses (tap to latch, hold to talk)',
-			style: style('TALK\nALL'),
-			steps: [
-				{
-					down: [{ actionId: 'talk_all_button', options: { event: 'press', hold: DEFAULT_HOLD_MS } }],
-					up: [{ actionId: 'talk_all_button', options: { event: 'release', hold: DEFAULT_HOLD_MS } }],
-				},
-			],
-			feedbacks: [{ feedbackId: 'talk_any', options: {}, style: { bgcolor: ORANGE, color: BLACK } }],
+			name: 'Talkback source',
+			style: style(`TALK FROM\n${stripName}`),
+			steps: [{ down: [{ actionId: 'talk_input', options: strip }], up: [] }],
+			feedbacks: [{ feedbackId: 'talk_input', options: strip, style: { bgcolor: BLUE, color: WHITE } }],
+			localVariables: choose('strip', talkStrips),
 		}
-		talk.push('talk_all')
 	}
-	for (const { id, label } of stripChoices(model)) {
-		const strip = model.strip(id)
-		if (!strip?.canTalk || ![...strip.sends.values()].some((s) => s.visible && model.bus(s.bus)?.type === 1)) continue
-		presets[`talk_input_${id}`] = {
-			type: 'simple',
-			name: `Talkback source: ${label}`,
-			style: style(`TALK FROM\n${label}`),
-			steps: [{ down: [{ actionId: 'talk_input', options: { strip: id } }], up: [] }],
-			feedbacks: [{ feedbackId: 'talk_input', options: { strip: id }, style: { bgcolor: BLUE, color: WHITE } }],
-		}
-		talk.push(`talk_input_${id}`)
-	}
-	sections.push({ id: 'talkback', name: 'Talkback', definitions: talk })
+	section(
+		'talkback',
+		'Talkback',
+		[
+			template('talk_cue', 'Talk (tap to latch, hold to talk)', 'bus', talkBusses),
+			template('cue_to_monitors', 'C > M: on the monitors', 'bus', cueBusses),
+			template('monitors_to_cue', 'M > C: monitor mix to it', 'bus', cueBusses),
+			allCues.length > 0 ? [{ id: 'all_cues', type: 'simple', name: 'All cue buses', presets: allCues }] : [],
+			template('talk_input', 'Talkback source', 'strip', talkStrips),
+		],
+		LOCAL_HINT,
+	)
 
-	// SoundID: each profile on each monitor and cue bus, toggled
-	const soundId: string[] = []
-	for (const b of model.busses()) {
-		if (!b.hasSoundId) continue
-		for (const p of model.soundIdProfiles ?? []) {
-			const key = `bus_soundid_${b.id}_${p.id}`
+	// SoundID: each profile, toggled, on each monitor and cue bus
+	const soundIdBusses = busWhere((b) => b.hasSoundId)
+	section(
+		'soundid',
+		'SoundID',
+		(soundIdBusses.length > 0 ? (model.soundIdProfiles ?? []) : []).map((profile) => {
+			const key = `bus_soundid_${profile.id}`
+			const target = { ...bus, profile: profile.id }
 			presets[key] = {
 				type: 'simple',
-				name: `${b.name}: SoundID ${p.name}`,
-				style: style(`${b.name}\nSOUNDID\n${p.name}`),
-				steps: [{ down: [{ actionId: 'bus_soundid', options: { bus: b.id, profile: p.id, set: 'toggle' } }], up: [] }],
-				feedbacks: [
-					{ feedbackId: 'bus_soundid', options: { bus: b.id, profile: p.id }, style: { bgcolor: GREEN, color: WHITE } },
-				],
+				name: `SoundID: ${profile.name}`,
+				style: style(`${busName}\nSOUNDID\n${profile.name}`),
+				steps: [{ down: [{ actionId: 'bus_soundid', options: { ...target, set: 'toggle' } }], up: [] }],
+				feedbacks: [{ feedbackId: 'bus_soundid', options: target, style: { bgcolor: GREEN, color: WHITE } }],
+				localVariables: choose('bus', soundIdBusses),
 			}
-			soundId.push(key)
-		}
-	}
-	if (soundId.length > 0) sections.push({ id: 'soundid', name: 'SoundID', definitions: soundId })
+			return template(key, `SoundID ${profile.name}`, 'bus', soundIdBusses)
+		}),
+		LOCAL_HINT,
+	)
 
 	// Level meters (only with the connection's meters on): a narrow bar the
 	// module draws up the right side, with the name and peaks as text (a

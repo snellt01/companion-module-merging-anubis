@@ -91,6 +91,18 @@ false` for a bus this module turned on and couldn't turn off while the
   2026-12-13) is computed exactly as the web UI does (`UpdateMeters`):
   level + `sends[bus].gain / 10`, off at or below −72 dB, nothing else;
   bars only, no variables (strips × buses would be hundreds).
+  **Kept as advanced feedbacks although Bitfocus discourages them** (user,
+  2026-12-21: "important to the design"): the README's "Meter bars"
+  section says how they work and why; keep it current.
+- **Levels are numbers; EQ and dynamics settings are value feedbacks**
+  (user, 2026-12-21, 0.5.0). `_gain` in dB, -144.5 for -inf, and
+  `_gain_text` for showing. Only `_eq` and `_dynamics` (on) are variables;
+  the rest is `channel_value` / `bus_value` (`src/processing.ts`), whose
+  setting names are the old variables' endings. Don't add a variable per
+  setting per strip or bus: a value feedback instead. Meter variables are
+  unchanged (`-∞` for silence, above).
+- **Presets are templates** (0.5.0): one preset for each kind of key, with a
+  local variable `strip`, `bus` or `preamp`.
 - **Set and step actions stay separate, with their names** (user,
   2026-12-13): `strip_fader` / `strip_fader_step` ("Strip: fader up or
   down"), `bus_master` / `bus_master_step`, `preamp_gain` /
@@ -189,7 +201,7 @@ Node 26 (`engines`) and Yarn 4 via corepack: `corepack yarn install`,
 install scripts and packages newer than 3 days. The pre-commit hook
 (husky, lint-staged) calls `yarn` by name; where it isn't on the PATH,
 put a corepack shim there (`corepack enable --install-directory <dir>
-yarn`). Module API `@companion-module/base` 2.1, runtime `node26`.
+yarn`). Module API `@companion-module/base` 2.2 (Companion 5.1 or later), runtime `node26`.
 
 CI: Node CI (build, lint, tests) and Bitfocus's module check run on
 every push. The repo is public: nothing site-specific in any commit.

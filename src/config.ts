@@ -1,4 +1,5 @@
-import { Regex, type SomeCompanionConfigField } from '@companion-module/base'
+import { isIPv6 } from 'node:net'
+import type { SomeCompanionConfigField } from '@companion-module/base'
 import { MAX_HOLD_S } from './meters.js'
 
 export type ModuleConfig = {
@@ -12,6 +13,11 @@ export type ModuleConfig = {
 }
 
 export const DEFAULT_PEAK_HOLD_S = 2
+
+/** The Anubis's web server, from what was typed: a name, an IPv4 or an IPv6 address */
+export function anubisUrl(host: string): string {
+	return `http://${isIPv6(host) ? `[${host}]` : host}`
+}
 
 export function GetConfigFields(): SomeCompanionConfigField[] {
 	return [
@@ -27,7 +33,7 @@ export function GetConfigFields(): SomeCompanionConfigField[] {
 			id: 'host',
 			label: 'Anubis IP address or hostname',
 			width: 8,
-			regex: Regex.HOSTNAME,
+			minLength: 1,
 		},
 		{
 			type: 'checkbox',

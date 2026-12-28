@@ -83,6 +83,9 @@ come back, rather than showing the last level as if it were live.
 - **Bus dynamics: on, a band in, or auto makeup**: a bus's dynamics are
   on, its gate, expander, compressor or limiter is in, or auto makeup is
   on (every bus but REVERB; the DYNAMICS bus is always on).
+- **Channel** and **Bus: value of an EQ or dynamics setting**: not a
+  colour but a value, for a local variable of the button (see
+  "Showing an EQ or dynamics setting").
 - **Strip: input disconnected**: the strip's input isn't connected. The
   Anubis then refuses its mute, solo and pan, and its web UI greys them
   out; the strip presets turn grey.
@@ -146,24 +149,16 @@ Numbers in the names are the Anubis's own ids (MIC 1 is 1000, MIC 2 is
   input.
 - `input_<n>_id` and `input_<n>_name`: the same, one variable each, for
   the input at on-screen position `n` (from 1)
-- `strip_<id>_name`, `_gain` (fader on MIXER in dB, `-inf` when off; a
+- `strip_<id>_name`, `_label` (a short name, the same for both sides of a
+  linked pair: "Stream"), `_gain` (fader on MIXER in dB; a
   linked pair shows its shared fader, as the Anubis does), `_mute`,
   `_solo`, `_pan` (-100 left to 100 right), all on MIXER, and
   `_connected` (its input is connected)
-- For each channel with an EQ and dynamics section (music and DAW
-  inputs; a linked pair by its first strip):
-  - EQ: `strip_<id>_eq` (on), `_eq_link`, and for bands 1–4
-    `_eq<n>` (in), `_eq<n>_type`, `_eq<n>_freq` (Hz), `_eq<n>_gain` (dB),
-    `_eq<n>_q`
-  - Dynamics: `strip_<id>_dynamics` (on), `_dyn_link`, `_makeup` (dB),
-    `_auto_makeup`, `_key` (the key input's name, empty when none)
-  - Each band, `gate`, `exp`, `comp`, `lim`: `strip_<id>_<band>` (in),
-    `_<band>_threshold` (dB), `_<band>_attack` and `_<band>_release`
-    (ms), and `_exp_ratio`, `_comp_ratio` (n of n:1)
-- For each bus with dynamics (every bus but REVERB): `bus_<id>_dynamics` (on), `_makeup` (dB), `_auto_makeup`, and
-  for each band as for a channel (`bus_<id>_comp`,
-  `bus_<id>_comp_threshold`, `bus_<id>_comp_ratio`, ...)
-- `strip_<id>_bus<bus id>_gain` and `_pan`: the same on each other bus
+- `strip_<id>_eq` and `_dynamics` (on), for each channel that has them
+  (music and DAW inputs; a linked pair by its first strip), and
+  `bus_<id>_eq` and `bus_<id>_dynamics`. Every other EQ and dynamics
+  setting is a value feedback: see "Showing an EQ or dynamics setting".
+- `strip_<id>_bus<bus id>_gain`, `_gain_text` and `_pan`: the same on each other bus
   the strip is shown on (e.g. `strip_1000_bus3_gain`, MIC 1 on CUE2).
   Pan can differ from bus to bus; on buses where the Anubis links pan
   to the mix, it's the value the web UI shows greyed out. Mute and solo
@@ -172,11 +167,6 @@ Numbers in the names are the Anubis's own ids (MIC 1 is 1000, MIC 2 is
   `_talk` on cue buses with a TALK button, and on monitor and cue buses
   `_soundid` (the SoundID profile's name, empty when off) and
   `_soundid_target` (its target mode: Flat, Custom or TranslationCheck)
-- Each bus's EQ: `bus_<id>_eq` (on), `_eq_bands` (how many: 4, 8 or 12),
-  and for each band it can have (12 on MIXER, MIXER-ALT and the cue
-  buses, 4 on the others) `_eq<n>` (in), `_eq<n>_type`, `_eq<n>_freq`
-  (Hz), `_eq<n>_gain` (dB), `_eq<n>_q`; blank for a band it doesn't
-  have yet
 - `talk_input` (the talkback source's strip name) and `talk_input_id`
   (its ID; 998 is the built-in talk mic)
 - `cue_on_monitors`: the cue bus on the monitors by C > M, empty when none
@@ -205,7 +195,44 @@ Numbers in the names are the Anubis's own ids (MIC 1 is 1000, MIC 2 is
   stage's input and output levels (and the dynamics' makeup gain).
   Meters are sample snapshots every 100 ms, so short peaks can be missed.
 
+**Levels are numbers** in dB, so they can be compared and calculated with:
+`$(anubis:strip_1000_gain) > -10`. A fader at the bottom (-inf) is -144.5.
+To show a level on a button, use the `_gain_text` variable beside it, which
+reads as on the Anubis: `+6.0`, `-16.5`, `-inf`. Strips, buses and the
+selected input have one.
+
+#### Showing an EQ or dynamics setting
+
+There are dozens for every channel and bus, so they aren't variables: a
+button asks for the one it shows.
+
+1. On the button, add a **local variable** of the feedback kind, and choose
+   **Channel: value of an EQ or dynamics setting** (or **Bus: ...**).
+2. Choose the strip or bus and the setting. Both can be expressions, so one
+   button can follow a page's channel choice, or **Selected input**.
+3. Show it as `$(local:<name>)`.
+
+Levels, frequencies (Hz), times (ms), ratios and Q are numbers; on, in and
+linked are true or false. A setting that isn't there is empty.
+
+#### Changing over from 0.4
+
+- `_gain` was text: for showing, use `_gain_text`. In an expression, the
+  number works directly.
+- `strip_<id>_<setting>` (such as `strip_1000_comp_threshold`) is now the
+  channel value feedback with that strip and setting, and
+  `bus_<id>_<setting>` the bus one. In an expression the setting's name is
+  what followed the id: `comp_threshold`, `eq2_freq`. Only `_eq` and
+  `_dynamics` are still variables.
+- `preamp_<id>_gain` is a number too: `56`, not `56.0`.
+- Buttons made from presets keep working, except for the level they show
+  (`_gain`, above).
+
 ### Actions
+
+Actions that set a value (a level, pan, gain, EQ or dynamics setting) have
+**Learn**, which fills in what the Anubis has now. It changes only the
+value, so a strip or bus given as an expression stays.
 
 - **Strip: mute** and **Strip: solo**: on, off or toggle, for a strip on
   a chosen bus, as the strip's own button does. A linked pair shown as
@@ -393,6 +420,12 @@ Numbers in the names are the Anubis's own ids (MIC 1 is 1000, MIC 2 is
 Ready-made buttons, listed once the Anubis has been read, from its own
 strips, buses and preamps:
 
+Most are listed once for each strip, bus or preamp. Which one a button is
+for is its **local variable** (`strip`, `bus` or `preamp`): change that
+after placing it and the text, action and colours all follow. There are
+also **dials**, for a surface that has them: turn for the level or gain,
+1 dB a step, and push to mute.
+
 - **Strips (MIXER)**: mute and solo (where the strip has them; grey
   while its input is disconnected) and fader up / down 1 dB showing the
   level, for each strip.
@@ -421,8 +454,7 @@ strips, buses and preamps:
   dynamics on, and each strip with its de-esser on ("DS"): the name, the
   value and the peak, with a narrow red bar up the right side.
 
-Each lights up with the state, whatever changed it. After placing one,
-its strip or bus can be changed in the button's action and feedback.
+Each lights up with the state, whatever changed it.
 
 ### Linking and unlinking strips
 

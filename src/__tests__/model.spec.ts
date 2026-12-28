@@ -138,14 +138,19 @@ describe('variables', () => {
 		expect(values).toMatchObject({
 			device_name: 'Anubis',
 			strip_1001_name: 'MIC 2',
-			strip_1001_gain: '-inf',
+			strip_1001_gain: -144.5,
+			strip_1001_gain_text: '-inf',
 			strip_1001_mute: true,
-			strip_1200_gain: '-16.5',
+			strip_1200_gain: -16.5,
+			strip_1200_gain_text: '-16.5',
+			strip_1200_label: 'Stream',
+			strip_1201_label: 'Stream',
+			strip_1001_label: 'MIC 2',
 			strip_1200_pan: -100,
 			bus_0_name: 'MIXER',
 			bus_0_mute: false,
 			preamp_1000_mode: 'Mic',
-			preamp_1000_gain: '56.0',
+			preamp_1000_gain: 56,
 			preamp_1000_48v: false,
 			preamp_1002_mode: 'Instrument',
 		})
@@ -157,8 +162,9 @@ describe('variables', () => {
 		const m = model()
 		const values = variableValues(m)
 		expect(values).toMatchObject({
-			strip_1000_bus3_gain: '0.0', // MIC 1 on CUE2
-			strip_1200_bus6_gain: '-143.3', // Stream on CUE5
+			strip_1000_bus3_gain: 0,
+			strip_1000_bus3_gain_text: '0.0', // MIC 1 on CUE2
+			strip_1200_bus6_gain: -143.3, // Stream on CUE5
 			strip_1200_bus1_pan: -100,
 		})
 		expect(variableDefinitions(m).strip_1200_bus6_gain?.name).toBe('Stream-L: level on CUE5 (dB)')
@@ -270,7 +276,8 @@ describe('selected input', () => {
 			selected_input: 1200,
 			selected_input_name: 'Stream',
 			selected_input_number: 4,
-			selected_input_gain: '-16.5',
+			selected_input_gain: -16.5,
+			selected_input_gain_text: '-16.5',
 			selected_input_connected: true,
 		})
 		expect(variableValues(model()).selected_input).toBe(1000)

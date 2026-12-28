@@ -1,5 +1,5 @@
 import { InstanceBase, InstanceStatus, type SomeCompanionConfigField } from '@companion-module/base'
-import { DEFAULT_PEAK_HOLD_S, GetConfigFields, type ModuleConfig } from './config.js'
+import { anubisUrl, DEFAULT_PEAK_HOLD_S, GetConfigFields, type ModuleConfig } from './config.js'
 import { meterVariable, UpdateVariableDefinitions, variableValues, type VariablesSchema } from './variables.js'
 import { UpgradeScripts } from './upgrades.js'
 import { UpdateActions, type ActionsSchema } from './actions.js'
@@ -278,7 +278,7 @@ export default class ModuleInstance extends InstanceBase<ModuleSchema> {
 			return
 		}
 		const anubis = new AnubisConnection(
-			{ url: `http://${host}`, meters: this.metersOn, ioMeters: this.ioMetersOn },
+			{ url: anubisUrl(host), meters: this.metersOn, ioMeters: this.ioMetersOn },
 			{
 				log: (level, message) => this.log(level, message),
 				status: (status, message) => {
