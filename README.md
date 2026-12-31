@@ -272,9 +272,13 @@ package versions at least three days old.
       level. Found there, and fixed: a talk-off whose answer was lost was
       remembered after it had worked, so the next reconnection could turn
       off talkback someone else had started.
-- [ ] Try 0.5.0 on a real unit: place a template preset and a dial, and
-      use Learn. So far they have only run against the pretend Anubis, not
-      in Companion either.
+- [x] Try 0.5.0's template presets, dials and Learn from Companion on a
+      real unit (2026-12-31, with 0.6.1): template keys and the strip, bus
+      and preamp dials (turned both ways, the strip and bus ones pushed)
+      each changed the unit and were put back; Learn filled in fader,
+      master, preamp gain, EQ frequency and the fader feedback's level, and
+      kept a strip given as an expression. An expression below a fader's
+      range went to the bottom.
 - [x] Meters on demand and fewer variables (0.6.0, user 2026-12-28), as
       Bitfocus's ATEM module does it: the Anubis is asked for its meters
       only while a button uses one (`src/meter-use.ts`); readings are value
@@ -297,8 +301,9 @@ package versions at least three days old.
       isn't there).
 - [ ] When Companion 5.2 (module API 2.3) is out: export `ConfigFields`,
       and give the template presets' local variables an `input`.
-- [ ] Place the new meter presets in Companion from the preset list (so far
-      only checked by the tests).
+- [x] Place the new meter presets in Companion (2026-12-31): strip, bus,
+      analogue output and gain reduction each showed its name, value, peak
+      and bar. Nothing was playing, so the bars were empty.
 - [ ] Check what units the DYNAMICS bus stores its attack and release in
       (it holds 2 and 200, outside the web UI's µs ranges): turn its
       attack knob in the web UI once, with nothing playing, and read back
