@@ -193,6 +193,7 @@ const HOLD_OPTIONS = [
 		id: 'ownHold' as const,
 		label: 'Own peak hold (instead of the connection’s)',
 		default: false,
+		disableAutoExpression: true, // the hold's visibility depends on it
 	},
 	{
 		type: 'number' as const,
@@ -719,6 +720,7 @@ export function UpdateFeedbacks(self: ModuleInstance): void {
 						{ id: 'post', label: 'Post-fader (input + its fader on a bus, as the Anubis’s web UI shows it)' },
 					],
 					default: 'pre',
+					disableAutoExpression: true, // the bus's visibility depends on it
 				},
 				{
 					type: 'dropdown',
@@ -737,6 +739,7 @@ export function UpdateFeedbacks(self: ModuleInstance): void {
 					id: 'withGr',
 					label: 'Gain reduction beside it (its dynamics and de-esser, when on)',
 					default: true,
+					disableAutoExpression: true, // its range's visibility depends on it
 				},
 				{
 					type: 'number',

@@ -183,6 +183,7 @@ const TALK_BUTTON = [
 	{ type: 'dropdown', id: 'event', label: 'Key', choices: TALK_EVENTS, default: 'press' } as const,
 	{
 		type: 'number',
+		clampValues: true,
 		id: 'hold',
 		label: 'Held at least this long, talk only while held (ms)',
 		default: DEFAULT_HOLD_MS,
@@ -226,6 +227,7 @@ const EQ_PARAM_OPTION = {
 		{ id: 'q', label: 'Q' },
 	] as DropdownChoice<EqParam>[],
 	default: 'freq',
+	disableAutoExpression: true, // the value fields' visibility depends on it
 } as const
 const shownFor = (param: string) => `$(options:param) == '${param}'`
 
@@ -298,9 +300,9 @@ export function UpdateActions(self: ModuleInstance): void {
 		({ type: 'dropdown', id: 'bus', label: 'Bus', choices, default: choices[0]?.id ?? 0, allowCustom: true }) as const
 	const onOffOption = (label: string) =>
 		({ type: 'dropdown', id: 'set', label, choices: ON_OFF, default: 'toggle' }) as const
-	const dbOption = (db: typeof LEVEL) => ({ type: 'number', id: 'db', step: 0.1, ...db }) as const
+	const dbOption = (db: typeof LEVEL) => ({ type: 'number', clampValues: true, id: 'db', step: 0.1, ...db }) as const
 	const panOption = (pan: { label: string; default: number; min: number; max: number }) =>
-		({ type: 'number', id: 'pan', step: 1, ...pan }) as const
+		({ type: 'number', clampValues: true, id: 'pan', step: 1, ...pan }) as const
 
 	// A channel's EQ and dynamics, as its effect section in the web UI: music
 	// and DAW inputs, a linked pair by its first strip
@@ -314,7 +316,7 @@ export function UpdateActions(self: ModuleInstance): void {
 		const r = DYN_RANGES[b]
 		const params = (Object.keys(DYN_PARAM_LABELS) as DynParam[]).filter((p) => r[p])
 		const field = (param: DynParam, label: string, o: { default: number; min: number; max: number; step: number }) =>
-			({ type: 'number', id: param, label, isVisibleExpression: shownFor(param), ...o }) as const
+			({ type: 'number', clampValues: true, id: param, label, isVisibleExpression: shownFor(param), ...o }) as const
 		return [
 			target,
 			{
@@ -323,6 +325,7 @@ export function UpdateActions(self: ModuleInstance): void {
 				label: 'Setting',
 				choices: params.map((p) => ({ id: p, label: DYN_PARAM_LABELS[p] })),
 				default: 'threshold',
+				disableAutoExpression: true, // the value fields' visibility depends on it
 			} as const,
 			step
 				? field('threshold', 'Step (dB)', { default: 1, min: -144, max: 144, step: 0.1 })
@@ -355,6 +358,7 @@ export function UpdateActions(self: ModuleInstance): void {
 			step
 				? {
 						type: 'number',
+						clampValues: true,
 						id: 'freq',
 						label: 'Step (knob steps)',
 						default: 1,
@@ -365,6 +369,7 @@ export function UpdateActions(self: ModuleInstance): void {
 					}
 				: {
 						type: 'number',
+						clampValues: true,
 						id: 'freq',
 						label: 'Frequency (Hz)',
 						default: 1000,
@@ -376,6 +381,7 @@ export function UpdateActions(self: ModuleInstance): void {
 			step
 				? {
 						type: 'number',
+						clampValues: true,
 						id: 'gain',
 						label: 'Step (dB)',
 						default: 0.5,
@@ -386,6 +392,7 @@ export function UpdateActions(self: ModuleInstance): void {
 					}
 				: {
 						type: 'number',
+						clampValues: true,
 						id: 'gain',
 						label: 'Gain (dB)',
 						default: 0,
@@ -397,6 +404,7 @@ export function UpdateActions(self: ModuleInstance): void {
 			step
 				? {
 						type: 'number',
+						clampValues: true,
 						id: 'q',
 						label: 'Step (knob steps)',
 						default: 1,
@@ -407,6 +415,7 @@ export function UpdateActions(self: ModuleInstance): void {
 					}
 				: {
 						type: 'number',
+						clampValues: true,
 						id: 'q',
 						label: 'Q',
 						default: 10,
@@ -584,7 +593,16 @@ export function UpdateActions(self: ModuleInstance): void {
 				description: "Sets a bus's makeup gain (−36 to +36 dB). Only while its dynamics are on, as in the web UI",
 				options: [
 					bus(),
-					{ type: 'number', id: 'db', label: 'Makeup (dB)', default: 0, min: -36, max: 36, step: 0.1 } as const,
+					{
+						type: 'number',
+						clampValues: true,
+						id: 'db',
+						label: 'Makeup (dB)',
+						default: 0,
+						min: -36,
+						max: 36,
+						step: 0.1,
+					} as const,
 				],
 				callback: async ({ options: o }: { options: BusLevelOptions }) => {
 					await self.write((m) => busDynMakeup(m, Number(o.bus), { to: Number(o.db) }))
@@ -596,7 +614,16 @@ export function UpdateActions(self: ModuleInstance): void {
 				description: "Moves a bus's makeup gain by a number of dB (negative for down), within −36…+36 dB",
 				options: [
 					bus(),
-					{ type: 'number', id: 'db', label: 'Step (dB)', default: 1, min: -72, max: 72, step: 0.1 } as const,
+					{
+						type: 'number',
+						clampValues: true,
+						id: 'db',
+						label: 'Step (dB)',
+						default: 1,
+						min: -72,
+						max: 72,
+						step: 0.1,
+					} as const,
 				],
 				callback: async ({ options: o }: { options: BusLevelOptions }) => {
 					await self.write((m) => busDynMakeup(m, Number(o.bus), { by: Number(o.db) }))
@@ -737,7 +764,16 @@ export function UpdateActions(self: ModuleInstance): void {
 				description: "Sets a channel's makeup gain (−36 to +36 dB). Only while its dynamics are on, as in the web UI",
 				options: [
 					channel(),
-					{ type: 'number', id: 'db', label: 'Makeup (dB)', default: 0, min: -36, max: 36, step: 0.1 } as const,
+					{
+						type: 'number',
+						clampValues: true,
+						id: 'db',
+						label: 'Makeup (dB)',
+						default: 0,
+						min: -36,
+						max: 36,
+						step: 0.1,
+					} as const,
 				],
 				callback: async ({ options: o }: { options: { strip: number; db: number } }) => {
 					await self.write((m) => dynamicsMakeup(m, self.strip(m, o.strip), { to: Number(o.db) }))
@@ -749,7 +785,16 @@ export function UpdateActions(self: ModuleInstance): void {
 				description: "Moves a channel's makeup gain by a number of dB (negative for down), within −36…+36 dB",
 				options: [
 					channel(),
-					{ type: 'number', id: 'db', label: 'Step (dB)', default: 1, min: -72, max: 72, step: 0.1 } as const,
+					{
+						type: 'number',
+						clampValues: true,
+						id: 'db',
+						label: 'Step (dB)',
+						default: 1,
+						min: -72,
+						max: 72,
+						step: 0.1,
+					} as const,
 				],
 				callback: async ({ options: o }: { options: { strip: number; db: number } }) => {
 					await self.write((m) => dynamicsMakeup(m, self.strip(m, o.strip), { by: Number(o.db) }))
@@ -928,7 +973,7 @@ export function UpdateActions(self: ModuleInstance): void {
 				"Sets a preamp's gain for its current input type, in dB, rounded to 0.5 dB like the Anubis's gain entry and kept in the preamp's range",
 			options: [
 				preampOption(preamps),
-				{ type: 'number', id: 'db', label: 'Gain (dB)', default: 0, min: -100, max: 100, step: 0.5 },
+				{ type: 'number', clampValues: true, id: 'db', label: 'Gain (dB)', default: 0, min: -100, max: 100, step: 0.5 },
 			],
 			callback: async ({ options: o }) => {
 				await self.write((m) => preampGain(m, Number(o.preamp), { to: Number(o.db) }))
@@ -940,7 +985,7 @@ export function UpdateActions(self: ModuleInstance): void {
 			description: "Moves a preamp's gain by a number of dB (negative for down), within the preamp's range",
 			options: [
 				preampOption(preamps),
-				{ type: 'number', id: 'db', label: 'Step (dB)', default: 1, min: -100, max: 100, step: 0.1 },
+				{ type: 'number', clampValues: true, id: 'db', label: 'Step (dB)', default: 1, min: -100, max: 100, step: 0.1 },
 			],
 			callback: async ({ options: o }) => {
 				await self.write((m) => preampGain(m, Number(o.preamp), { by: Number(o.db) }))

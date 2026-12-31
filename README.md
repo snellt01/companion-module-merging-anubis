@@ -286,6 +286,17 @@ package versions at least three days old.
       streams start and stop while connected, with nothing lost or
       reconnected; level, gain-reduction and `channel_value` readings
       checked on buttons in Companion.
+- [x] Reviewed against Companion's module guidelines (2026-12-31): number
+      options in actions limit an expression to their range instead of the
+      action being skipped; the options that show or hide others can't be
+      expressions; an action stops waiting after 4.5 s (Companion allows
+      5 s) while its write carries on.
+- [ ] Decide whether "Strip: fader level" should lose its "At or above /
+      Below" choice for Companion's own Invert, as the guidelines advise
+      (needs an upgrade script; inverted, it's also true for a strip that
+      isn't there).
+- [ ] When Companion 5.2 (module API 2.3) is out: export `ConfigFields`,
+      and give the template presets' local variables an `input`.
 - [ ] Place the new meter presets in Companion from the preset list (so far
       only checked by the tests).
 - [ ] Check what units the DYNAMICS bus stores its attack and release in

@@ -260,6 +260,21 @@ describe('the module', () => {
 		await waitFor(metered)
 	}, 15000)
 
+	it('stops an action waiting before Companion gives up on it, while its write carries on', async () => {
+		await instance.init({ host: address })
+		await waitFor(() => seen.status.at(-1) === InstanceStatus.Ok)
+		fake.ackMs = 4850
+		const start = Date.now()
+		await seen.actions.strip_mute.callback({ options: { strip: 1210, bus: 0, set: 'toggle' } })
+		const waited = Date.now() - start
+		expect(waited).toBeGreaterThan(4300)
+		expect(waited).toBeLessThan(4800)
+		expect(fake.published).toEqual([])
+		await waitFor(() => fake.published.length === 1)
+		await sleep(100)
+		expect(seen.log.filter((l) => l.startsWith('warn') && l.includes('acknowledge'))).toEqual([])
+	}, 15000)
+
 	it('leaves one connection when two settings changes overlap', async () => {
 		await instance.init({ host: address })
 		await waitFor(() => seen.status.at(-1) === InstanceStatus.Ok)

@@ -10,6 +10,8 @@ change was made in Companion, on the unit, in its web UI or over OSC.
 Strips, buses and preamps can all be changed from buttons, but only where
 the Anubis's own web UI would let you change them.
 
+Needs Companion 5.1 or later.
+
 ### Configuration
 
 - **IP address or hostname** of the Anubis. Companion must be able to
@@ -258,7 +260,8 @@ The meter presets come with this done.
 
 Actions that set a value (a level, pan, gain, EQ or dynamics setting) have
 **Learn**, which fills in what the Anubis has now. It changes only the
-value, so a strip or bus given as an expression stays.
+value, so a strip or bus given as an expression stays. A value given as an
+expression that comes out beyond the field's range goes to the end of it.
 
 - **Strip: mute** and **Strip: solo**: on, off or toggle, for a strip on
   a chosen bus, as the strip's own button does. A linked pair shown as
@@ -384,7 +387,7 @@ value, so a strip or bus given as an expression stays.
     to 2 s, from 12 ms (gate), 11 ms (compressor) or 50 ms (limiter).
     Attack and release up or down move in knob steps. The web UI has no
     expander control, so neither has the module: the expander's state
-    still shows in the feedback and variables.
+    still shows in the feedbacks (as a colour, or as a value).
   - **Knob steps:** frequency, Q, ratio, attack and release are
     logarithmic knobs in the web UI. Their "up or down" actions move
     along that same scale: 100 steps cover the knob's whole travel, so

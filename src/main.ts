@@ -42,6 +42,8 @@ const METERS_STALE_MS = 2000
 /** A talk-off that failed while connected is sent again after this long, at most this many times in a row */
 const TALK_OFF_RETRY_MS = 2000
 const TALK_OFF_RETRIES = 5
+/** Companion gives an action 5 s, then treats it as failed: stop waiting before that */
+const ACTION_WAIT_MS = 4500
 
 export type ModuleSchema = {
 	config: ModuleConfig
@@ -142,8 +144,29 @@ export default class ModuleInstance extends InstanceBase<ModuleSchema> {
 	 * and stops the rest of a sequence. With `together`, the writes (to
 	 * different controls) go out back to back without waiting for each to
 	 * come back, as the web UI sends TALK ALL.
+	 *
+	 * Resolves when that's done, or after ACTION_WAIT_MS if the Anubis is
+	 * slow: the writes then carry on, and are logged, in the background.
 	 */
-	async write(build: (model: AnubisModel) => Write | Write[] | null, { together = false } = {}): Promise<void> {
+	async write(
+		build: (model: AnubisModel) => Write | Write[] | null,
+		options: { together?: boolean } = {},
+	): Promise<void> {
+		let timer: ReturnType<typeof setTimeout> | undefined
+		const waited = new Promise<void>((resolve) => {
+			timer = setTimeout(resolve, ACTION_WAIT_MS)
+		})
+		try {
+			await Promise.race([this.writeAll(build, options), waited])
+		} finally {
+			clearTimeout(timer)
+		}
+	}
+
+	private async writeAll(
+		build: (model: AnubisModel) => Write | Write[] | null,
+		{ together = false }: { together?: boolean },
+	): Promise<void> {
 		const anubis = this.anubis
 		const model = anubis?.target
 		if (!anubis || !model) {
